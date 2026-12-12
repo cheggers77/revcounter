@@ -2,8 +2,8 @@
 
 // ---- Gauge tuning (check these against your bike's manual) ----
 #define MAX_RPM      8000   // end of the scale
-#define SHIFT_RPM    6000   // arc turns amber, ring turns amber
-#define REDLINE_RPM  7000   // arc turns red, ring flashes red
+#define SHIFT_RPM    5000   // arc turns amber, ring turns amber
+#define REDLINE_RPM  6000   // arc turns red, ring flashes red (engine limit is ~7000)
 
 #define BRIGHTNESS   255    // 0..255, AMOLED brightness
 #define FRAME_MS     33     // ~30 fps
