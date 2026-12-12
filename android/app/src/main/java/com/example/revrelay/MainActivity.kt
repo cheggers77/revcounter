@@ -50,7 +50,9 @@ class MainActivity : Activity() {
                 append("Gauge: ${RelayState.esp}\n")
                 append("RPM: ${if (RelayState.rpm >= 0) RelayState.rpm.toString() else "-"}\n")
                 val mph = if (RelayState.speedKmh >= 0) (RelayState.speedKmh * 0.621371).toInt().toString() else "-"
-                append("Speed: $mph mph\n")
+                append("Speed: $mph mph (from ${RelayState.speedSource})\n")
+                append("Bike speed (OBD): ${RelayState.obdSpeed}\n")
+                append("Phone GPS: ${RelayState.gps}\n")
                 val access = if (AlertPrefs.hasNotificationAccess(this@MainActivity)) "granted" else "NOT granted"
                 append("Notification access: $access\n")
                 append("Last alert: ${RelayState.lastAlert.ifEmpty { "-" }}\n")
@@ -236,8 +238,14 @@ class MainActivity : Activity() {
         checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED
     }
 
+    /** Asked for, but not required: without it there is no GPS speed fallback. */
+    private val optionalPermissions = listOf(
+        Manifest.permission.ACCESS_FINE_LOCATION,
+        Manifest.permission.ACCESS_COARSE_LOCATION,
+    )
+
     private fun ensurePermissions() {
-        val missing = neededPermissions().filter {
+        val missing = (neededPermissions() + optionalPermissions).distinct().filter {
             checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED
         }
         if (missing.isNotEmpty()) requestPermissions(missing.toTypedArray(), 1)

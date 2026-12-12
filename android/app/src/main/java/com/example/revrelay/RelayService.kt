@@ -12,7 +12,13 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.Looper
+import android.Manifest
+import android.content.pm.PackageManager
+import android.location.LocationListener
+import android.location.LocationManager
 import kotlin.math.PI
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /** Status shared with the UI. Plain fields, polled by MainActivity. */
@@ -20,7 +26,10 @@ object RelayState {
     @Volatile var obd = "Idle"
     @Volatile var esp = "Idle"
     @Volatile var rpm = -1
-    @Volatile var speedKmh = -1
+    @Volatile var speedKmh = -1      // the speed actually sent to the gauge
+    @Volatile var speedSource = "-"  // "bike (OBD)", "GPS" or "-"
+    @Volatile var obdSpeed = "not checked yet"
+    @Volatile var gps = "off"
     @Volatile var lastAlert = ""
     @Volatile var navDebug = ""
     @Volatile var running = false
@@ -43,6 +52,49 @@ class RelayService : Service() {
         private const val NOTIF_ID = 1
         private const val STALE_MS = 2000L
         private const val SPEED_STALE_MS = 4000L
+        private const val GPS_STALE_MS = 3000L
+        private const val OBD_SPEED_MAX_FAILS = 5   // then stop asking the bike for speed
+        private const val GPS_STILL_MPS = 1.0f      // below ~2 mph, GPS speed is mostly noise
+    }
+
+    @Volatile private var gpsKmh = -1
+    @Volatile private var gpsAt = 0L
+    private var locationManager: LocationManager? = null
+    private val gpsListener = LocationListener { loc ->
+        if (loc.hasSpeed()) {
+            val mps = if (loc.speed < GPS_STILL_MPS) 0f else loc.speed
+            gpsKmh = (mps * 3.6f).roundToInt()
+            gpsAt = System.currentTimeMillis()
+        }
+    }
+
+    private fun hasLocationPermission() =
+        checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+    /** Phone GPS, used for speed when the bike does not report it. */
+    private fun startGps() {
+        if (!hasLocationPermission()) {
+            RelayState.gps = "no location permission"
+            return
+        }
+        val lm = getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        if (!lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+            RelayState.gps = "phone location is switched off"
+            return
+        }
+        try {
+            lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, gpsListener, Looper.getMainLooper())
+            locationManager = lm
+            RelayState.gps = "on"
+        } catch (e: Exception) {
+            RelayState.gps = "failed: ${e.message}"
+        }
+    }
+
+    private fun stopGps() {
+        try { locationManager?.removeUpdates(gpsListener) } catch (_: Exception) {}
+        locationManager = null
+        RelayState.gps = "off"
     }
 
     @Volatile private var run = false
@@ -73,6 +125,10 @@ class RelayService : Service() {
         RelayState.speedKmh = -1
         latestSpeedKmh = -1
         latestSpeedAt = 0L
+        gpsKmh = -1
+        gpsAt = 0L
+        RelayState.obdSpeed = "not checked yet"
+        startGps()
 
         obdThread = Thread({ if (demo) demoLoop() else obdLoop(addr, mode) }, "obd").also {
             it.isDaemon = true
@@ -92,6 +148,7 @@ class RelayService : Service() {
         RelayState.esp = "Stopped"
         obdThread?.interrupt()
         espThread?.interrupt()
+        stopGps()
         super.onDestroy()
     }
 
@@ -107,7 +164,11 @@ class RelayService : Service() {
             .setOngoing(true)
             .build()
         if (Build.VERSION.SDK_INT >= 29) {
-            startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+            // The location type lets GPS keep working with the screen off. Only claim it when
+            // permission is granted, otherwise Android 14 refuses to start the service.
+            var type = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+            if (hasLocationPermission()) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+            startForeground(NOTIF_ID, n, type)
         } else {
             startForeground(NOTIF_ID, n)
         }
@@ -119,10 +180,22 @@ class RelayService : Service() {
         RelayState.rpm = rpm
     }
 
+    /** Speed from the bike (OBD) or the demo loop. */
     private fun publishSpeed(kmh: Int) {
         latestSpeedKmh = kmh
         latestSpeedAt = System.currentTimeMillis()
+    }
+
+    /** Bike speed if it is fresh, else phone GPS speed if fresh, else -1 (shown as ---). */
+    private fun currentSpeedKmh(now: Long): Int {
+        val (kmh, source) = when {
+            now - latestSpeedAt < SPEED_STALE_MS -> latestSpeedKmh to "bike (OBD)"
+            now - gpsAt < GPS_STALE_MS -> gpsKmh to "GPS"
+            else -> -1 to "-"
+        }
         RelayState.speedKmh = kmh
+        RelayState.speedSource = source
+        return kmh
     }
 
     private fun sleepQuiet(ms: Long) {
@@ -172,15 +245,27 @@ class RelayService : Service() {
             RelayState.obd = "Connected, reading RPM"
             var fails = 0
             var cycle = 0
+            var speedFails = 0
+            var speedSeen = false
             while (run && fails < 10) {
                 val rpm = elm.readRpm()
                 if (rpm != null) {
                     fails = 0
                     publish(rpm)
                     // Speed changes slowly, so read it on every third cycle to keep RPM fast.
-                    // A missing speed answer is not treated as a lost connection.
-                    if (cycle % 3 == 0) {
-                        elm.readSpeedKmh()?.let { publishSpeed(it) }
+                    // A missing speed answer is not treated as a lost connection. If the bike
+                    // never answers, stop asking (GPS takes over) so RPM stays as fast as it can.
+                    val askSpeed = speedSeen || speedFails < OBD_SPEED_MAX_FAILS
+                    if (askSpeed && cycle % 3 == 0) {
+                        val kmh = elm.readSpeedKmh()
+                        if (kmh != null) {
+                            speedSeen = true
+                            speedFails = 0
+                            publishSpeed(kmh)
+                            RelayState.obdSpeed = "supported"
+                        } else if (!speedSeen && ++speedFails >= OBD_SPEED_MAX_FAILS) {
+                            RelayState.obdSpeed = "not supported by the bike, using GPS"
+                        }
                     }
                     cycle++
                 } else {
@@ -240,7 +325,7 @@ class RelayService : Service() {
             }
             val now = System.currentTimeMillis()
             val fresh = now - latestAt < STALE_MS
-            val speed = if (now - latestSpeedAt < SPEED_STALE_MS) latestSpeedKmh else -1
+            val speed = currentSpeedKmh(now)
             // One write per 100 ms loop, in priority order:
             //  1. an alert (message / call),
             //  2. navigation when it changed, or every 2 s while a route is active (keep-alive),

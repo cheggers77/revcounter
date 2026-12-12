@@ -41,8 +41,13 @@ Tunables are in `firmware/src/config.h`: `MAX_RPM`, `SHIFT_RPM`, `REDLINE_RPM`, 
 The defaults (8000 / 5000 / 6000) are guesses. Check your bike's real redline.
 
 Screens (BOOT button, short press cycles): speed and revs (speed in the middle of the RPM
-arc), revs only, speed only, navigation. Speed is shown in mph, converted from the bike's km/h
-value.
+arc), revs only, speed only, navigation. Speed is shown in mph.
+
+Speed source: the app asks the bike for speed over OBD (PID 0D). If the bike answers, that
+is used. If it does not (or stops answering), the app uses the phone's GPS speed instead;
+after 5 unanswered requests it stops asking the bike, so RPM updates stay fast. The app's
+status shows which source is in use. GPS speed needs location permission and the phone's
+location switched on, and reads 0 below about 2 mph (GPS is too noisy there).
 Hold BOOT for 1 second to toggle a demo sweep (no phone needed).
 
 Clock: a 24-hour `HH:MM` clock is shown at the bottom of every screen. The phone sets it
