@@ -8,6 +8,7 @@
 #define BRIGHTNESS   255    // 0..255, AMOLED brightness
 #define FRAME_MS     33     // ~30 fps
 #define DATA_TIMEOUT_MS 1500  // no RPM update for this long => "NO DATA"
+#define ALERT_SHOW_MS   5000  // how long a WhatsApp sender pop-up stays on screen
 
 // ---- BLE ----
 #define BLE_DEVICE_NAME "RevCounter"

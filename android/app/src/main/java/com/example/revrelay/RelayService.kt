@@ -21,6 +21,7 @@ object RelayState {
     @Volatile var esp = "Idle"
     @Volatile var rpm = -1
     @Volatile var speedKmh = -1
+    @Volatile var lastAlert = ""
     @Volatile var running = false
 }
 
@@ -238,7 +239,12 @@ class RelayService : Service() {
             val speed = if (now - latestSpeedAt < SPEED_STALE_MS) latestSpeedKmh else -1
             // With bike data: every 100 ms (time rides along). Without: time only, once a second,
             // so the clock is set even when the bike adapter is not connected.
+            val alert = AlertBus.take()
             val ok = when {
+                alert != null -> {
+                    RelayState.lastAlert = alert
+                    if (fresh) link.send(latestRpm, speed, alert) else link.send(-1, -1, alert)
+                }
                 fresh -> link.send(latestRpm, speed)
                 now - lastTimeOnly >= 1000 -> {
                     lastTimeOnly = now

@@ -93,5 +93,11 @@ void loop() {
   char clockBuf[8];
   const char *clockText = Clock::format(clockBuf, sizeof(clockBuf)) ? clockBuf : nullptr;
 
-  gaugeDraw(shownRpm, shownMph, screen, state, now, clockText);
+  // Message alert (WhatsApp sender), shown for ALERT_SHOW_MS.
+  static char alertBuf[ALERT_MAX_LEN + 1];
+  static uint32_t alertUntil = 0;
+  if (RpmLink::takeAlert(alertBuf, sizeof(alertBuf))) alertUntil = now + ALERT_SHOW_MS;
+  const char *alertText = ((int32_t)(alertUntil - now) > 0) ? alertBuf : nullptr;
+
+  gaugeDraw(shownRpm, shownMph, screen, state, now, clockText, alertText);
 }

@@ -15,6 +15,11 @@ volatile uint32_t g_timeEpoch = 0;
 volatile uint32_t g_timeRxMs = 0;
 volatile uint32_t g_timeSeq = 0;
 
+// Alert text (e.g. WhatsApp sender). Written by the BLE task, read by loop().
+portMUX_TYPE g_alertMux = portMUX_INITIALIZER_UNLOCKED;
+char g_alert[ALERT_MAX_LEN + 1] = {0};
+uint32_t g_alertSeq = 0;
+
 class ServerCb : public BLEServerCallbacks {
   void onConnect(BLEServer *) override { g_connected = true; }
   void onDisconnect(BLEServer *) override {
@@ -34,6 +39,22 @@ class RpmCb : public BLECharacteristicCallbacks {
                     ((uint32_t)(uint8_t)v[6] << 16) | ((uint32_t)(uint8_t)v[7] << 24);
       g_timeRxMs = now;
       g_timeSeq = g_timeSeq + 1;  // published last, so main loop sees epoch/rxMs first
+    }
+    if (v.length() > 8) {
+      // Bytes 8.. are an alert name. Keep printable ASCII only (the built-in font).
+      char tmp[ALERT_MAX_LEN + 1];
+      size_t n = 0;
+      for (size_t i = 8; i < v.length() && n < ALERT_MAX_LEN; i++) {
+        char ch = (char)v[i];
+        if (ch >= 0x20 && ch <= 0x7E) tmp[n++] = ch;
+      }
+      tmp[n] = 0;
+      if (n > 0) {
+        portENTER_CRITICAL(&g_alertMux);
+        memcpy(g_alert, tmp, n + 1);
+        g_alertSeq++;
+        portEXIT_CRITICAL(&g_alertMux);
+      }
     }
     if (v.length() >= 2) {
       uint16_t r = (uint16_t)((uint8_t)v[0] | ((uint8_t)v[1] << 8));
@@ -75,6 +96,20 @@ bool clientConnected() { return g_connected; }
 uint16_t rpm() { return g_rpm; }
 int speedKmh() { return g_speedKmh; }
 uint32_t lastUpdateMs() { return g_lastMs; }
+
+bool takeAlert(char *buf, size_t n) {
+  static uint32_t seen = 0;
+  bool fresh = false;
+  portENTER_CRITICAL(&g_alertMux);
+  if (g_alertSeq != seen) {
+    seen = g_alertSeq;
+    strncpy(buf, g_alert, n - 1);
+    buf[n - 1] = 0;
+    fresh = true;
+  }
+  portEXIT_CRITICAL(&g_alertMux);
+  return fresh;
+}
 
 bool takeTime(uint32_t &epoch, uint32_t &rxMs) {
   static uint32_t seen = 0;

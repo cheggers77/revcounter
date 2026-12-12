@@ -19,5 +19,6 @@ enum class GaugeScreen : uint8_t {
 bool gaugeBegin();
 // speedMph < 0 means "no speed available" (shown as ---).
 // clockText: "HH:MM" to show at the bottom of every screen, or nullptr for none.
+// alertText: message sender to show in a pop-up, or nullptr for none.
 void gaugeDraw(float rpm, float speedMph, GaugeScreen screen, GaugeState state, uint32_t nowMs,
-               const char *clockText);
+               const char *clockText, const char *alertText);

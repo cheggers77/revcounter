@@ -33,6 +33,7 @@ constexpr uint16_t C_SHIFT = rgb(255, 170, 0);
 constexpr uint16_t C_RED = rgb(255, 40, 30);
 constexpr uint16_t C_IDLE = rgb(110, 110, 120);
 constexpr uint16_t C_TICK = rgb(150, 150, 160);
+constexpr uint16_t C_ALERT = rgb(37, 211, 102);  // WhatsApp green
 
 void polar(float deg, float r, int16_t &x, int16_t &y) {
   float a = deg * DEG_TO_RAD;
@@ -146,14 +147,21 @@ bool gaugeBegin() {
 }
 
 void gaugeDraw(float rpm, float speedMph, GaugeScreen screen, GaugeState state, uint32_t nowMs,
-               const char *clockText) {
+               const char *clockText, const char *alertText) {
   const bool live = (state == GaugeState::Live || state == GaugeState::Demo);
   if (!live) rpm = 0;
   if (rpm < 0) rpm = 0;
   if (rpm > MAX_RPM) rpm = MAX_RPM;
 
   cv->fillScreen(C_BLACK);
-  drawShiftRing(rpm, live, nowMs);
+  // Edge rings are drawn first (as a filled disc then a black inner disc), so all
+  // other content goes on top. The shift ring takes priority over the alert ring.
+  if (live && rpm >= SHIFT_RPM) {
+    drawShiftRing(rpm, live, nowMs);
+  } else if (alertText != nullptr) {
+    cv->fillCircle(CX, CY, CX - 1, C_ALERT);
+    cv->fillCircle(CX, CY, CX - 9, C_BLACK);
+  }
 
   char num[8];
   int shownRpm = ((int)(rpm + 5) / 10) * 10;
@@ -195,6 +203,18 @@ void gaugeDraw(float rpm, float speedMph, GaugeScreen screen, GaugeState state, 
   // Clock in the open gap at the bottom, below the ends of the arc.
   if (clockText != nullptr) {
     centerText(clockText, CX, CY + 180, 3, C_TICK);
+  }
+
+  // Message alert: green edge ring (unless the shift ring is showing) and a pop-up
+  // over the middle of the screen. The arc and clock stay visible.
+  if (alertText != nullptr) {
+    const int bw = 330, bh = 120;
+    const int bx = CX - bw / 2, by = CY - bh / 2 + 5;
+    cv->fillRoundRect(bx, by, bw, bh, 18, C_BLACK);
+    cv->drawRoundRect(bx, by, bw, bh, 18, C_ALERT);
+    cv->drawRoundRect(bx + 1, by + 1, bw - 2, bh - 2, 17, C_ALERT);
+    centerText("WHATSAPP", CX, by + 30, 2, C_ALERT);
+    centerText(alertText, CX, by + 78, 4, C_NORMAL);
   }
 
   cv->flush();

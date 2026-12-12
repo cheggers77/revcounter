@@ -14,11 +14,13 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.view.ViewGroup
 import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.TextView
 
@@ -47,7 +49,10 @@ class MainActivity : Activity() {
                 append("Gauge: ${RelayState.esp}\n")
                 append("RPM: ${if (RelayState.rpm >= 0) RelayState.rpm.toString() else "-"}\n")
                 val mph = if (RelayState.speedKmh >= 0) (RelayState.speedKmh * 0.621371).toInt().toString() else "-"
-                append("Speed: $mph mph")
+                append("Speed: $mph mph\n")
+                val access = if (AlertPrefs.hasNotificationAccess(this@MainActivity)) "granted" else "NOT granted"
+                append("Notification access: $access\n")
+                append("Last alert: ${RelayState.lastAlert.ifEmpty { "-" }}")
             }
             handler.postDelayed(this, 500)
         }
@@ -102,9 +107,30 @@ class MainActivity : Activity() {
             }
         })
 
+        // ---- WhatsApp alerts (sender name only) ----
+        add(TextView(this).apply {
+            text = "\nWhatsApp alerts (sender name only)"
+            textSize = 16f
+        })
+        add(CheckBox(this).apply {
+            text = "Show WhatsApp sender on gauge"
+            isChecked = AlertPrefs.whatsAppEnabled(this@MainActivity)
+            setOnCheckedChangeListener { _, on -> AlertPrefs.setWhatsAppEnabled(this@MainActivity, on) }
+        })
+        add(Button(this).apply {
+            text = "Grant notification access"
+            setOnClickListener {
+                startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+            }
+        })
+        add(Button(this).apply {
+            text = "Send test alert to gauge"
+            setOnClickListener { AlertBus.post("Test") }
+        })
+
         status = TextView(this).apply { textSize = 16f; setPadding(0, pad, 0, 0) }
         add(status)
-        setContentView(root)
+        setContentView(ScrollView(this).apply { addView(root) })
 
         ensurePermissions()
     }

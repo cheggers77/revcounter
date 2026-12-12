@@ -76,6 +76,25 @@ type is unknown, it tries SPP then BLE. BLE adapters are discovered generically 
 service with a notify and a write characteristic), which works for common FFF0/FFE0/18F0
 layouts but is untested against your exact adapter.
 
+## WhatsApp alerts
+
+When a WhatsApp (or WhatsApp Business) message arrives, the gauge shows "WHATSAPP" and the
+sender's name for 5 seconds, with a green ring at the edge (the shift/redline ring takes
+priority). For group messages the name is the member who sent it. Only the name is used:
+message text is never read or sent to the gauge.
+
+Setup on the phone:
+
+1. In the app, tap "Grant notification access" and turn on "Rev Relay message alerts".
+2. On Android 13+, an app installed from an APK file may show "Restricted setting" and refuse.
+   Go to Settings > Apps > Rev Relay, open the three-dot menu, choose
+   "Allow restricted settings", then try step 1 again.
+3. Start the relay and tap "Send test alert to gauge" to check it end to end.
+
+Limits: names are reduced to plain ASCII and 12 characters (the gauge's built-in font has no
+emoji or accented letters). Muted chats produce no notification, so no alert. The BLE link is
+not encrypted, so the name could be read by a nearby BLE sniffer.
+
 ## Test in stages
 
 1. Gauge alone: flash the firmware, press BOOT, confirm the demo sweep draws.
