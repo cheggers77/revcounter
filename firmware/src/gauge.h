@@ -23,6 +23,7 @@ enum class GaugeScreen : uint8_t {
 struct GaugeFrame {
   float rpm = 0;
   float speedMph = -1;  // < 0 = no speed (shown as ---)
+  uint8_t gear = 0;     // 1..5, 0 = unknown (not shown)
   GaugeScreen screen = GaugeScreen::SpeedAndRevs;
   GaugeState state = GaugeState::Waiting;
   uint32_t nowMs = 0;

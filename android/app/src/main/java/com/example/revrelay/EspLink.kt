@@ -122,15 +122,17 @@ class EspLink(private val ctx: Context) {
     /**
      * Sends 8 bytes (write without response), all little-endian:
      *  - RPM as uint16. rpm < 0 sends 0xFFFF, meaning "no bike data, time only".
-     *  - speed in km/h as uint16. 0xFFFF means "unknown".
+     *  - speed as uint16: bits 0-11 km/h, bits 12-15 gear (0 = unknown). 0xFFFF = "no speed".
      *  - phone local time as uint32 seconds since 1970 (UTC offset and DST applied).
      */
-    fun send(rpm: Int, speedKmh: Int, alert: Alert? = null): Boolean {
+    fun send(rpm: Int, speedKmh: Int, alert: Alert? = null, gear: Int = 0): Boolean {
         val g = gatt ?: return false
         val ch = rpmChar ?: return false
         if (!connected) return false
         val r = if (rpm < 0) 0xFFFF else rpm.coerceIn(0, 65534)
-        val s = if (speedKmh < 0) 0xFFFF else speedKmh.coerceIn(0, 65534)
+        // Speed field: bits 0-11 km/h, bits 12-15 gear (0 = unknown). 0xFFFF = no speed.
+        val s = if (speedKmh < 0) 0xFFFF
+                else (speedKmh.coerceIn(0, 4094)) or (gear.coerceIn(0, 14) shl 12)
         val nowMs = System.currentTimeMillis()
         val local = ((nowMs + TimeZone.getDefault().getOffset(nowMs)) / 1000L).toInt()
         val bytes = byteArrayOf(

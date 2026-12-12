@@ -28,6 +28,8 @@ object RelayState {
     @Volatile var rpm = -1
     @Volatile var speedKmh = -1      // the speed actually sent to the gauge
     @Volatile var speedSource = "-"  // "bike (OBD)", "GPS" or "-"
+    @Volatile var gear = 0
+    @Volatile var gearStatus = "not started"
     @Volatile var obdSpeed = "not checked yet"
     @Volatile var gps = "off"
     @Volatile var lastAlert = ""
@@ -45,6 +47,7 @@ class RelayService : Service() {
     companion object {
         const val ACTION_START = "com.example.revrelay.START"
         const val ACTION_STOP = "com.example.revrelay.STOP"
+        const val ACTION_RESET_GEARS = "com.example.revrelay.RESET_GEARS"
         const val EXTRA_ADDR = "addr"
         const val EXTRA_MODE = "mode"   // "auto" | "spp" | "ble"
         const val EXTRA_DEMO = "demo"
@@ -58,14 +61,74 @@ class RelayService : Service() {
     }
 
     @Volatile private var gpsKmh = -1
+    @Volatile private var gpsKmhExact = 0.0   // unrounded, for the gear estimator
     @Volatile private var gpsAt = 0L
     private var locationManager: LocationManager? = null
     private val gpsListener = LocationListener { loc ->
         if (loc.hasSpeed()) {
             val mps = if (loc.speed < GPS_STILL_MPS) 0f else loc.speed
             gpsKmh = (mps * 3.6f).roundToInt()
+            gpsKmhExact = mps * 3.6
             gpsAt = System.currentTimeMillis()
         }
+    }
+
+    // ---- gear indicator -----------------------------------------------------------------
+
+    private val gearEstimator = GearEstimator(5)
+    @Volatile private var demo = false
+    private var gearFedAt = 0L      // timestamp of the last speed sample given to the estimator
+    private var gearSavedAt = 0L
+
+    private fun gearPrefs() = getSharedPreferences("revrelay", Context.MODE_PRIVATE)
+
+    private fun loadGears() {
+        gearEstimator.load(gearPrefs().getString("gear_bins", null))
+        updateGearStatus()
+    }
+
+    private fun saveGears() {
+        gearPrefs().edit().putString("gear_bins", gearEstimator.save()).apply()
+    }
+
+    /**
+     * Feeds the estimator once per new speed reading (OBD or GPS), paired with the current RPM.
+     * Not in demo mode: the fake data would teach it a gear that does not exist.
+     * Returns the gear to show (0 = blank).
+     */
+    private fun updateGear(now: Long, rpmFresh: Boolean): Int {
+        if (demo || !rpmFresh) return 0
+        val (kmh, at) = when {
+            now - latestSpeedAt < SPEED_STALE_MS -> latestSpeedKmh.toDouble() to latestSpeedAt
+            now - gpsAt < GPS_STALE_MS -> gpsKmhExact to gpsAt
+            else -> return 0
+        }
+        if (at != gearFedAt) {
+            gearFedAt = at
+            gearEstimator.addSample(latestRpm, kmh)
+            updateGearStatus()
+            if (now - gearSavedAt > 60_000) {
+                gearSavedAt = now
+                saveGears()
+            }
+        }
+        return gearEstimator.gear
+    }
+
+    private fun updateGearStatus() {
+        RelayState.gear = gearEstimator.gear
+        RelayState.gearStatus = if (gearEstimator.centers.isNotEmpty()) {
+            "learned (" + gearEstimator.centers.joinToString(" / ") { "%.0f".format(it) } + " rpm per km/h)"
+        } else {
+            "learning: ${gearEstimator.gearsFound} of 5 gears found (ride steadily in each gear)"
+        }
+    }
+
+    /** Called from the app's "Reset gear learning" button. */
+    fun resetGears() {
+        gearEstimator.reset()
+        saveGears()
+        updateGearStatus()
     }
 
     private fun hasLocationPermission() =
@@ -112,6 +175,11 @@ class RelayService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+        if (intent?.action == ACTION_RESET_GEARS) {
+            resetGears()
+            if (!run) stopSelf()
+            return START_NOT_STICKY
+        }
         if (run) return START_NOT_STICKY
 
         startInForeground()
@@ -128,6 +196,8 @@ class RelayService : Service() {
         gpsKmh = -1
         gpsAt = 0L
         RelayState.obdSpeed = "not checked yet"
+        this.demo = demo
+        loadGears()
         startGps()
 
         obdThread = Thread({ if (demo) demoLoop() else obdLoop(addr, mode) }, "obd").also {
@@ -142,6 +212,7 @@ class RelayService : Service() {
     }
 
     override fun onDestroy() {
+        val wasRunning = run
         run = false
         RelayState.running = false
         RelayState.obd = "Stopped"
@@ -149,6 +220,8 @@ class RelayService : Service() {
         obdThread?.interrupt()
         espThread?.interrupt()
         stopGps()
+        // Keep what was learned this ride. (A reset-only start has already saved.)
+        if (wasRunning && !demo) saveGears()
         super.onDestroy()
     }
 
@@ -326,6 +399,7 @@ class RelayService : Service() {
             val now = System.currentTimeMillis()
             val fresh = now - latestAt < STALE_MS
             val speed = currentSpeedKmh(now)
+            val gear = updateGear(now, fresh)
             // One write per 100 ms loop, in priority order:
             //  1. an alert (message / call),
             //  2. navigation when it changed, or every 2 s while a route is active (keep-alive),
@@ -342,14 +416,14 @@ class RelayService : Service() {
                         Alert.CLEAR -> "Call ended / answered"
                         else -> "WhatsApp: ${alert.text}"
                     }
-                    if (fresh) link.send(latestRpm, speed, alert) else link.send(-1, -1, alert)
+                    if (fresh) link.send(latestRpm, speed, alert, gear) else link.send(-1, -1, alert)
                 }
                 navDue -> {
                     sentNavVersion = navVersion
                     lastNavSend = now
                     link.sendNav(nav)
                 }
-                fresh -> link.send(latestRpm, speed)
+                fresh -> link.send(latestRpm, speed, gear = gear)
                 now - lastTimeOnly >= 1000 -> {
                     lastTimeOnly = now
                     link.send(-1, -1)

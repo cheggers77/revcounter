@@ -124,6 +124,11 @@ void loop() {
   GaugeFrame f;
   f.rpm = shownRpm;
   f.speedMph = shownMph;
+  if (state == GaugeState::Demo) {
+    f.gear = 1 + (now / 3000) % 5;  // cycle 1..5 so the indicator can be seen on the bench
+  } else if (state == GaugeState::Live) {
+    f.gear = RpmLink::gear();
+  }
   f.screen = screen;
   f.state = state;
   f.nowMs = now;

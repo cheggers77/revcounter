@@ -53,6 +53,7 @@ class MainActivity : Activity() {
                 append("Speed: $mph mph (from ${RelayState.speedSource})\n")
                 append("Bike speed (OBD): ${RelayState.obdSpeed}\n")
                 append("Phone GPS: ${RelayState.gps}\n")
+                append("Gear: ${if (RelayState.gear > 0) RelayState.gear.toString() else "-"}, ${RelayState.gearStatus}\n")
                 val access = if (AlertPrefs.hasNotificationAccess(this@MainActivity)) "granted" else "NOT granted"
                 append("Notification access: $access\n")
                 append("Last alert: ${RelayState.lastAlert.ifEmpty { "-" }}\n")
@@ -107,6 +108,16 @@ class MainActivity : Activity() {
                 startService(
                     Intent(this@MainActivity, RelayService::class.java)
                         .setAction(RelayService.ACTION_STOP)
+                )
+            }
+        })
+
+        add(Button(this).apply {
+            text = "Reset gear learning (after a sprocket or tyre change)"
+            setOnClickListener {
+                startService(
+                    Intent(this@MainActivity, RelayService::class.java)
+                        .setAction(RelayService.ACTION_RESET_GEARS)
                 )
             }
         })

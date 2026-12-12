@@ -26,7 +26,7 @@ unverified until they have been tested on the board, the phone and the bike.
 | Device name | `RevCounter` |
 | Service UUID | `7d6c0001-5a3b-4f1e-9c2d-1b8e4a6f0001` |
 | RPM characteristic | `7d6c0002-5a3b-4f1e-9c2d-1b8e4a6f0001` (write / write without response) |
-| Payload | Little-endian: `uint16` RPM (`0xFFFF` = no bike data, time only), `uint16` speed in km/h (`0xFFFF` = unknown), `uint32` phone local time in seconds since 1970 (timezone and summer time applied). Optionally followed by an alert: 1 type byte (`W` WhatsApp message, `C` phone call, `V` WhatsApp call, `X` clear call) and up to 11 ASCII name bytes. Max 20 bytes. 2- and 4-byte payloads are also accepted |
+| Payload | Little-endian: `uint16` RPM (`0xFFFF` = no bike data, time only), `uint16` speed: bits 0-11 km/h, bits 12-15 gear, 0 = unknown (`0xFFFF` = no speed), `uint32` phone local time in seconds since 1970 (timezone and summer time applied). Optionally followed by an alert: 1 type byte (`W` WhatsApp message, `C` phone call, `V` WhatsApp call, `X` clear call) and up to 11 ASCII name bytes. Max 20 bytes. 2- and 4-byte payloads are also accepted |
 | Navigation message | Starts `FE FF` (0xFFFE, never a real RPM), then maneuver code (see `firmware/src/nav.h`, 0 = route ended), roundabout exit number, `uint16` metres to the turn (`0xFFFF` = unknown), 8-byte distance text as Maps shows it, then the road name (up to 24 chars). Needs the raised MTU (the app requests 185); with the default MTU the road name is cut to 6 characters |
 
 The same UUIDs live in `firmware/src/config.h` and `android/.../Uuids.kt`.
@@ -42,6 +42,13 @@ The defaults (8000 / 5000 / 6000) are guesses. Check your bike's real redline.
 
 Screens (BOOT button, short press cycles): speed and revs (speed in the middle of the RPM
 arc), revs only, speed only, navigation. Speed is shown in mph.
+
+Gear indicator: the app works out the gear from RPM / speed (fixed for each gear) and learns
+the five gears from steady riding, remembering them between rides. It shows nothing until all
+5 gears have been found (the app status says how many so far), and nothing below about 9 mph,
+with the clutch in or while changing gear. Shown as a boxed digit: right of the speed, under
+the RPM, under MPH, and as "G3" on the Nav screen. "Reset gear learning" in the app starts
+again (needed after a sprocket or tyre size change). Demo mode cycles a fake gear 1-5.
 
 Speed source: the app asks the bike for speed over OBD (PID 0D). If the bike answers, that
 is used. If it does not (or stops answering), the app uses the phone's GPS speed instead;

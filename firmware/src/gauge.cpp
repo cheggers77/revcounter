@@ -148,6 +148,17 @@ void drawStatus(GaugeState state, int y) {
   }
 }
 
+// Gear indicator: a digit in a rounded box, centred on (cx, cy). Nothing for gear 0.
+void drawGear(uint8_t gear, int cx, int cy, uint8_t size) {
+  if (gear == 0) return;
+  const int w = 5 * size + 20, h = 7 * size + 20;
+  cv->drawRoundRect(cx - w / 2, cy - h / 2, w, h, 8, C_TICK);
+  cv->drawRoundRect(cx - w / 2 + 1, cy - h / 2 + 1, w - 2, h - 2, 7, C_TICK);
+  char g[3];
+  snprintf(g, sizeof(g), "%u", (unsigned)gear);
+  centerText(g, cx, cy, size, C_NORMAL);
+}
+
 // ---- navigation arrows ---------------------------------------------------------------
 
 // A line of width w with a round cap at the far end (so polylines join smoothly).
@@ -289,7 +300,11 @@ void drawNavScreen(const GaugeFrame &f, bool live) {
   const NavInfo &n = *f.nav;
   char num[8], top[16], d[16];
   speedText(num, sizeof(num), f.speedMph, live);
-  snprintf(top, sizeof(top), "%s MPH", num);
+  if (live && f.gear > 0) {
+    snprintf(top, sizeof(top), "%s MPH  G%u", num, (unsigned)f.gear);
+  } else {
+    snprintf(top, sizeof(top), "%s MPH", num);
+  }
   centerText(top, CX, CY - 185, 3, C_TICK);
 
   drawManeuver(CX, CY - 50, 85, n.maneuver, n.exitNum, C_NORMAL);
@@ -358,6 +373,7 @@ void gaugeDraw(const GaugeFrame &f) {
       speedText(num, sizeof(num), f.speedMph, live);
       centerText(num, CX, CY + 20, 10, live ? C_NORMAL : C_IDLE);
       centerText("MPH", CX, CY + 90, 3, C_TICK);
+      if (live) drawGear(f.gear, CX + 125, CY + 20, 6);  // right of the speed, inside the arc
       drawStatus(f.state, CY + 125);
       break;
     }
@@ -367,6 +383,7 @@ void gaugeDraw(const GaugeFrame &f) {
       else snprintf(num, sizeof(num), "---");
       centerText(num, CX, CY - 5, 8, colorForRpm(rpm, live));
       centerText("RPM", CX, CY + 60, 3, C_TICK);
+      if (live) drawGear(f.gear, CX, CY + 118, 6);  // under RPM
       drawStatus(f.state, CY + 115);
       break;
     }
@@ -374,6 +391,7 @@ void gaugeDraw(const GaugeFrame &f) {
       speedText(num, sizeof(num), f.speedMph, live);
       centerText(num, CX, CY - 10, 15, live ? C_NORMAL : C_IDLE);
       centerText("MPH", CX, CY + 95, 4, C_TICK);
+      if (live) drawGear(f.gear, CX, CY + 140, 4);  // under MPH
       drawStatus(f.state, CY + 150);
       break;
     }

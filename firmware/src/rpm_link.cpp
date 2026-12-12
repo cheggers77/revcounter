@@ -11,6 +11,7 @@ volatile bool g_connected = false;
 volatile uint16_t g_rpm = 0;
 volatile uint32_t g_lastMs = 0;
 volatile int g_speedKmh = -1;
+volatile uint8_t g_gear = 0;
 volatile uint32_t g_timeEpoch = 0;
 volatile uint32_t g_timeRxMs = 0;
 volatile uint32_t g_timeSeq = 0;
@@ -101,9 +102,16 @@ class RpmCb : public BLECharacteristicCallbacks {
       g_rpm = r;
       if (v.length() >= 4) {
         uint16_t s = (uint16_t)((uint8_t)v[2] | ((uint8_t)v[3] << 8));
-        g_speedKmh = (s == 0xFFFF) ? -1 : (int)s;
+        if (s == 0xFFFF) {
+          g_speedKmh = -1;
+          g_gear = 0;
+        } else {
+          g_speedKmh = (int)(s & 0x0FFF);  // bits 0-11 km/h
+          g_gear = (uint8_t)(s >> 12);     // bits 12-15 gear, 0 = unknown
+        }
       } else {
         g_speedKmh = -1;
+        g_gear = 0;
       }
       g_lastMs = now;
     }
@@ -137,6 +145,7 @@ void begin() {
 bool clientConnected() { return g_connected; }
 uint16_t rpm() { return g_rpm; }
 int speedKmh() { return g_speedKmh; }
+uint8_t gear() { return g_gear; }
 uint32_t lastUpdateMs() { return g_lastMs; }
 
 bool takeNav(NavInfo &out) {
