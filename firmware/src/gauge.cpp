@@ -67,40 +67,23 @@ uint16_t colorForRpm(float rpm, bool live) {
   return C_NORMAL;
 }
 
-}  // namespace
-
-bool gaugeBegin() {
-  if (!panel->begin()) return false;
-  if (!cv->begin(GFX_SKIP_OUTPUT_BEGIN)) return false;  // panel already started
-  panel->setBrightness(BRIGHTNESS);
-  cv->fillScreen(C_BLACK);
-  cv->flush();
-  return true;
+// Shift ring around the edge: steady amber above SHIFT, flashing red above REDLINE.
+void drawShiftRing(float rpm, bool live, uint32_t nowMs) {
+  if (!live || rpm < SHIFT_RPM) return;
+  bool show = true;
+  uint16_t col = C_SHIFT;
+  if (rpm >= REDLINE_RPM) {
+    col = C_RED;
+    show = ((nowMs / 100) % 2) == 0;
+  }
+  if (show) {
+    cv->fillCircle(CX, CY, CX - 1, col);
+    cv->fillCircle(CX, CY, CX - 9, C_BLACK);
+  }
 }
 
-void gaugeDraw(float rpm, GaugeState state, uint32_t nowMs) {
-  const bool live = (state == GaugeState::Live || state == GaugeState::Demo);
-  if (!live) rpm = 0;
-  if (rpm < 0) rpm = 0;
-  if (rpm > MAX_RPM) rpm = MAX_RPM;
-
-  cv->fillScreen(C_BLACK);
-
-  // Shift ring around the edge: steady amber above SHIFT, flashing red above REDLINE.
-  if (live && rpm >= SHIFT_RPM) {
-    bool show = true;
-    uint16_t col = C_SHIFT;
-    if (rpm >= REDLINE_RPM) {
-      col = C_RED;
-      show = ((nowMs / 100) % 2) == 0;
-    }
-    if (show) {
-      cv->fillCircle(CX, CY, CX - 1, col);
-      cv->fillCircle(CX, CY, CX - 9, C_BLACK);
-    }
-  }
-
-  // Segmented arc.
+// Segmented arc plus ticks and 0..8 labels.
+void drawArc(float rpm, bool live, bool withLabels) {
   const float segDeg = SWEEP_DEG / SEGMENTS;
   for (int i = 0; i < SEGMENTS; i++) {
     float segStartRpm = (float)i / SEGMENTS * MAX_RPM;
@@ -111,8 +94,7 @@ void gaugeDraw(float rpm, GaugeState state, uint32_t nowMs) {
     float d1 = START_DEG + (i + 1) * segDeg - 0.4f;
     quad(d0, d1, R_IN, R_OUT, col);
   }
-
-  // Ticks and labels every 1000 rpm.
+  if (!withLabels) return;
   for (int k = 0; k * 1000 <= MAX_RPM; k++) {
     float deg = START_DEG + SWEEP_DEG * ((float)k * 1000 / MAX_RPM);
     int16_t xa, ya, xb, yb, xl, yl;
@@ -126,29 +108,85 @@ void gaugeDraw(float rpm, GaugeState state, uint32_t nowMs) {
     snprintf(lbl, sizeof(lbl), "%d", k);
     centerText(lbl, xl, yl, 3, tc);
   }
+}
 
-  // Big numeric readout.
-  char num[8];
-  int shown = ((int)(rpm + 5) / 10) * 10;
-  if (live) {
-    snprintf(num, sizeof(num), "%d", shown);
+void speedText(char *buf, size_t n, float speedMph, bool live) {
+  if (live && speedMph >= 0) {
+    snprintf(buf, n, "%d", (int)(speedMph + 0.5f));
   } else {
-    snprintf(num, sizeof(num), "---");
+    snprintf(buf, n, "---");
   }
-  centerText(num, CX, CY - 5, 8, colorForRpm(rpm, live));
-  centerText("RPM", CX, CY + 60, 3, C_TICK);
+}
 
-  // Status line.
+void drawStatus(GaugeState state, int y) {
   switch (state) {
     case GaugeState::Waiting:
-      centerText("WAITING FOR PHONE", CX, CY + 115, 2, C_IDLE);
+      centerText("WAITING FOR PHONE", CX, y, 2, C_IDLE);
       break;
     case GaugeState::NoData:
-      centerText("NO DATA", CX, CY + 115, 2, C_SHIFT);
+      centerText("NO DATA", CX, y, 2, C_SHIFT);
       break;
     case GaugeState::Demo:
-      centerText("DEMO", CX, CY + 115, 2, C_SHIFT);
+      centerText("DEMO", CX, y, 2, C_SHIFT);
       break;
+    default:
+      break;
+  }
+}
+
+}  // namespace
+
+bool gaugeBegin() {
+  if (!panel->begin()) return false;
+  if (!cv->begin(GFX_SKIP_OUTPUT_BEGIN)) return false;  // panel already started
+  panel->setBrightness(BRIGHTNESS);
+  cv->fillScreen(C_BLACK);
+  cv->flush();
+  return true;
+}
+
+void gaugeDraw(float rpm, float speedMph, GaugeScreen screen, GaugeState state, uint32_t nowMs) {
+  const bool live = (state == GaugeState::Live || state == GaugeState::Demo);
+  if (!live) rpm = 0;
+  if (rpm < 0) rpm = 0;
+  if (rpm > MAX_RPM) rpm = MAX_RPM;
+
+  cv->fillScreen(C_BLACK);
+  drawShiftRing(rpm, live, nowMs);
+
+  char num[8];
+  int shownRpm = ((int)(rpm + 5) / 10) * 10;
+
+  switch (screen) {
+    case GaugeScreen::SpeedAndRevs: {
+      drawArc(rpm, live, true);
+      // Small RPM readout above, big speed in the middle.
+      if (live) snprintf(num, sizeof(num), "%d", shownRpm);
+      else snprintf(num, sizeof(num), "---");
+      centerText(num, CX, CY - 85, 4, colorForRpm(rpm, live));
+      centerText("RPM", CX, CY - 50, 2, C_TICK);
+      speedText(num, sizeof(num), speedMph, live);
+      centerText(num, CX, CY + 20, 10, live ? C_NORMAL : C_IDLE);
+      centerText("MPH", CX, CY + 90, 3, C_TICK);
+      drawStatus(state, CY + 125);
+      break;
+    }
+    case GaugeScreen::RevsOnly: {
+      drawArc(rpm, live, true);
+      if (live) snprintf(num, sizeof(num), "%d", shownRpm);
+      else snprintf(num, sizeof(num), "---");
+      centerText(num, CX, CY - 5, 8, colorForRpm(rpm, live));
+      centerText("RPM", CX, CY + 60, 3, C_TICK);
+      drawStatus(state, CY + 115);
+      break;
+    }
+    case GaugeScreen::SpeedOnly: {
+      speedText(num, sizeof(num), speedMph, live);
+      centerText(num, CX, CY - 10, 15, live ? C_NORMAL : C_IDLE);
+      centerText("MPH", CX, CY + 95, 4, C_TICK);
+      drawStatus(state, CY + 150);
+      break;
+    }
     default:
       break;
   }

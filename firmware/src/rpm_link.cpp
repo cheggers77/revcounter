@@ -10,6 +10,7 @@ namespace {
 volatile bool g_connected = false;
 volatile uint16_t g_rpm = 0;
 volatile uint32_t g_lastMs = 0;
+volatile int g_speedKmh = -1;
 
 class ServerCb : public BLEServerCallbacks {
   void onConnect(BLEServer *) override { g_connected = true; }
@@ -26,6 +27,12 @@ class RpmCb : public BLECharacteristicCallbacks {
     auto v = c->getValue();
     if (v.length() >= 2) {
       g_rpm = (uint16_t)((uint8_t)v[0] | ((uint8_t)v[1] << 8));
+      if (v.length() >= 4) {
+        uint16_t s = (uint16_t)((uint8_t)v[2] | ((uint8_t)v[3] << 8));
+        g_speedKmh = (s == 0xFFFF) ? -1 : (int)s;
+      } else {
+        g_speedKmh = -1;
+      }
       g_lastMs = millis();
     }
   }
@@ -54,6 +61,7 @@ void begin() {
 
 bool clientConnected() { return g_connected; }
 uint16_t rpm() { return g_rpm; }
+int speedKmh() { return g_speedKmh; }
 uint32_t lastUpdateMs() { return g_lastMs; }
 
 }  // namespace RpmLink

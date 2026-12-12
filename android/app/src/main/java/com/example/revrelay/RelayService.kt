@@ -20,6 +20,7 @@ object RelayState {
     @Volatile var obd = "Idle"
     @Volatile var esp = "Idle"
     @Volatile var rpm = -1
+    @Volatile var speedKmh = -1
     @Volatile var running = false
 }
 
@@ -39,11 +40,14 @@ class RelayService : Service() {
         private const val CHANNEL = "relay"
         private const val NOTIF_ID = 1
         private const val STALE_MS = 2000L
+        private const val SPEED_STALE_MS = 4000L
     }
 
     @Volatile private var run = false
     @Volatile private var latestRpm = 0
     @Volatile private var latestAt = 0L
+    @Volatile private var latestSpeedKmh = -1
+    @Volatile private var latestSpeedAt = 0L
     private var obdThread: Thread? = null
     private var espThread: Thread? = null
 
@@ -64,6 +68,9 @@ class RelayService : Service() {
         run = true
         RelayState.running = true
         RelayState.rpm = -1
+        RelayState.speedKmh = -1
+        latestSpeedKmh = -1
+        latestSpeedAt = 0L
 
         obdThread = Thread({ if (demo) demoLoop() else obdLoop(addr, mode) }, "obd").also {
             it.isDaemon = true
@@ -108,6 +115,12 @@ class RelayService : Service() {
         latestRpm = rpm
         latestAt = System.currentTimeMillis()
         RelayState.rpm = rpm
+    }
+
+    private fun publishSpeed(kmh: Int) {
+        latestSpeedKmh = kmh
+        latestSpeedAt = System.currentTimeMillis()
+        RelayState.speedKmh = kmh
     }
 
     private fun sleepQuiet(ms: Long) {
@@ -156,11 +169,18 @@ class RelayService : Service() {
 
             RelayState.obd = "Connected, reading RPM"
             var fails = 0
+            var cycle = 0
             while (run && fails < 10) {
                 val rpm = elm.readRpm()
                 if (rpm != null) {
                     fails = 0
                     publish(rpm)
+                    // Speed changes slowly, so read it on every third cycle to keep RPM fast.
+                    // A missing speed answer is not treated as a lost connection.
+                    if (cycle % 3 == 0) {
+                        elm.readSpeedKmh()?.let { publishSpeed(it) }
+                    }
+                    cycle++
                 } else {
                     fails++
                     sleepQuiet(100)
@@ -191,7 +211,9 @@ class RelayService : Service() {
         val start = System.currentTimeMillis()
         while (run) {
             val t = (System.currentTimeMillis() - start) / 1000.0
-            publish((4000 + 3800 * sin(2 * PI * t / 12.0 - PI / 2)).toInt())
+            val rpm = (4000 + 3800 * sin(2 * PI * t / 12.0 - PI / 2)).toInt()
+            publish(rpm)
+            publishSpeed(rpm * 120 / 8000)  // fake speed that follows the revs
             sleepQuiet(100)
         }
     }
@@ -209,8 +231,10 @@ class RelayService : Service() {
                 }
                 RelayState.esp = "Connected to gauge"
             }
-            val fresh = System.currentTimeMillis() - latestAt < STALE_MS
-            if (fresh && !link.send(latestRpm)) {
+            val now = System.currentTimeMillis()
+            val fresh = now - latestAt < STALE_MS
+            val speed = if (now - latestSpeedAt < SPEED_STALE_MS) latestSpeedKmh else -1
+            if (fresh && !link.send(latestRpm, speed)) {
                 link.close()
                 RelayState.esp = "Gauge connection lost"
             }

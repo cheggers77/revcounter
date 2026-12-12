@@ -27,7 +27,7 @@ real hardware.
 | Device name | `RevCounter` |
 | Service UUID | `7d6c0001-5a3b-4f1e-9c2d-1b8e4a6f0001` |
 | RPM characteristic | `7d6c0002-5a3b-4f1e-9c2d-1b8e4a6f0001` (write / write without response) |
-| Payload | `uint16` little-endian RPM |
+| Payload | 4 bytes: `uint16` LE RPM, then `uint16` LE speed in km/h (`0xFFFF` = unknown). A 2-byte payload (RPM only) is also accepted |
 
 The same UUIDs live in `firmware/src/config.h` and `android/.../Uuids.kt`.
 
@@ -40,7 +40,14 @@ The same UUIDs live in `firmware/src/config.h` and `android/.../Uuids.kt`.
 Tunables are in `firmware/src/config.h`: `MAX_RPM`, `SHIFT_RPM`, `REDLINE_RPM`, brightness.
 The defaults (8000 / 6500 / 7500) are guesses. Check your bike's real redline.
 
-Controls: press the BOOT button to toggle a demo sweep (no phone needed).
+Screens (BOOT button, short press cycles): speed and revs (speed in the middle of the RPM
+arc), revs only, speed only. Speed is shown in mph, converted from the bike's km/h value.
+Hold BOOT for 1 second to toggle a demo sweep (no phone needed).
+
+Corporate networks that re-sign HTTPS (for example Zscaler) can make PlatformIO's package
+downloads fail with `CERTIFICATE_VERIFY_FAILED`. If that happens, add your network's root
+certificate to the Python `certifi` bundle that PlatformIO uses, or build from a network
+without HTTPS inspection.
 
 Display states: `WAITING FOR PHONE` (no BLE client), `NO DATA` (connected, nothing received
 for 1.5 s), live RPM otherwise. The ring around the edge turns amber at the shift point and
@@ -80,5 +87,7 @@ layouts but is untested against your exact adapter.
 ## Known limits
 
 - Fonts are the built-in Arduino_GFX bitmap fonts, scaled up. A custom font would look nicer.
-- Only RPM is read. Speed and other PIDs could be added in `ElmRpmReader`.
+- Only RPM (PID 0C) and speed (PID 0D) are read. Other PIDs could be added in `ElmRpmReader`.
+- Screens are switched with the BOOT button. Touch (CST9217) is not wired up yet.
+- The phone reads speed on every third poll to keep RPM updates fast.
 - The AMOLED can burn in over a long time with static elements. Keep brightness sensible.

@@ -87,13 +87,20 @@ class EspLink(private val ctx: Context) {
         return true
     }
 
-    /** Sends RPM as uint16 little-endian (write without response). */
-    fun send(rpm: Int): Boolean {
+    /**
+     * Sends 4 bytes (write without response): RPM as uint16 LE, then speed in km/h as
+     * uint16 LE. A speed of 0xFFFF means "unknown".
+     */
+    fun send(rpm: Int, speedKmh: Int): Boolean {
         val g = gatt ?: return false
         val ch = rpmChar ?: return false
         if (!connected) return false
-        val v = rpm.coerceIn(0, 65535)
-        val bytes = byteArrayOf((v and 0xFF).toByte(), ((v shr 8) and 0xFF).toByte())
+        val r = rpm.coerceIn(0, 65534)
+        val s = if (speedKmh < 0) 0xFFFF else speedKmh.coerceIn(0, 65534)
+        val bytes = byteArrayOf(
+            (r and 0xFF).toByte(), ((r shr 8) and 0xFF).toByte(),
+            (s and 0xFF).toByte(), ((s shr 8) and 0xFF).toByte()
+        )
         val type = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
         return if (Build.VERSION.SDK_INT >= 33) {
             g.writeCharacteristic(ch, bytes, type) == BluetoothStatusCodes.SUCCESS

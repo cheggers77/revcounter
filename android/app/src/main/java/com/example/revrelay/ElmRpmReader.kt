@@ -21,7 +21,21 @@ class ElmRpmReader(private val t: ObdTransport) {
         return parse(reply)
     }
 
+    /** Returns vehicle speed in km/h (PID 0D), or null if the bike did not answer. */
+    fun readSpeedKmh(): Int? {
+        if (!t.write("010D\r")) return null
+        val reply = t.readReply(4000) ?: return null
+        return parseSpeed(reply)
+    }
+
     companion object {
+        fun parseSpeed(reply: String): Int? {
+            val s = reply.uppercase().filter { it.isLetterOrDigit() }
+            val i = s.indexOf("410D")
+            if (i < 0 || s.length < i + 6) return null
+            return s.substring(i + 4, i + 6).toIntOrNull(16)
+        }
+
         fun parse(reply: String): Int? {
             val s = reply.uppercase().filter { it.isLetterOrDigit() }
             val i = s.indexOf("410C")

@@ -6,9 +6,32 @@
 #include "rpm_link.h"
 
 static bool demoMode = false;
+static GaugeScreen screen = GaugeScreen::SpeedAndRevs;
 static uint32_t lastFrame = 0;
-static uint32_t lastButton = 0;
-static float shown = 0;  // smoothed RPM actually drawn
+static float shownRpm = 0;    // smoothed values actually drawn
+static float shownMph = 0;
+
+// BOOT button: short press = next screen, long press (>= 1 s) = toggle demo mode.
+static bool btnDown = false;
+static uint32_t btnSince = 0;
+static bool longHandled = false;
+
+static void handleButton(uint32_t now) {
+  bool pressed = digitalRead(BOOT_BUTTON) == LOW;
+  if (pressed && !btnDown) {
+    btnDown = true;
+    btnSince = now;
+    longHandled = false;
+  } else if (pressed && btnDown && !longHandled && now - btnSince >= 1000) {
+    longHandled = true;
+    demoMode = !demoMode;
+  } else if (!pressed && btnDown) {
+    btnDown = false;
+    if (!longHandled && now - btnSince > 30) {
+      screen = (GaugeScreen)(((uint8_t)screen + 1) % (uint8_t)GaugeScreen::Count);
+    }
+  }
+}
 
 void setup() {
   Serial.begin(115200);
@@ -18,17 +41,12 @@ void setup() {
     Serial.println("Display init failed");
   }
   RpmLink::begin();
-  Serial.println("Rev counter ready. Press BOOT to toggle demo mode.");
+  Serial.println("Rev counter ready. BOOT: short = next screen, long = demo mode.");
 }
 
 void loop() {
   uint32_t now = millis();
-
-  // BOOT button toggles the demo sweep (bench testing without the bike).
-  if (digitalRead(BOOT_BUTTON) == LOW && now - lastButton > 300) {
-    lastButton = now;
-    demoMode = !demoMode;
-  }
+  handleButton(now);
 
   if (now - lastFrame < FRAME_MS) {
     delay(1);
@@ -37,12 +55,14 @@ void loop() {
   lastFrame = now;
 
   GaugeState state;
-  float target = 0;
+  float targetRpm = 0;
+  float targetMph = -1;  // < 0 = no speed
 
   if (demoMode) {
     state = GaugeState::Demo;
-    // Slow sweep between ~200 and ~7800 rpm.
-    target = 4000.0f + 3800.0f * sinf(now / 2500.0f - 1.5708f);
+    // Slow sweep between ~200 and ~7800 rpm, with a speed that follows the revs.
+    targetRpm = 4000.0f + 3800.0f * sinf(now / 2500.0f - 1.5708f);
+    targetMph = targetRpm / MAX_RPM * 75.0f;
   } else if (!RpmLink::clientConnected()) {
     state = GaugeState::Waiting;
   } else {
@@ -51,11 +71,19 @@ void loop() {
       state = GaugeState::NoData;
     } else {
       state = GaugeState::Live;
-      target = RpmLink::rpm();
+      targetRpm = RpmLink::rpm();
+      int kmh = RpmLink::speedKmh();
+      if (kmh >= 0) targetMph = kmh * 0.621371f;
     }
   }
 
-  // Light smoothing so the arc doesn't jitter between 10 Hz updates.
-  shown += (target - shown) * 0.35f;
-  gaugeDraw(shown, state, now);
+  // Light smoothing so the display doesn't jitter between 10 Hz updates.
+  shownRpm += (targetRpm - shownRpm) * 0.35f;
+  if (targetMph < 0) {
+    shownMph = -1;
+  } else {
+    if (shownMph < 0) shownMph = targetMph;
+    shownMph += (targetMph - shownMph) * 0.35f;
+  }
+  gaugeDraw(shownRpm, shownMph, screen, state, now);
 }
