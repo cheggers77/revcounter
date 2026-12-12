@@ -38,7 +38,7 @@ The same UUIDs live in `firmware/src/config.h` and `android/.../Uuids.kt`.
 3. In `firmware/` run `pio run -t upload`, then `pio device monitor`.
 
 Tunables are in `firmware/src/config.h`: `MAX_RPM`, `SHIFT_RPM`, `REDLINE_RPM`, brightness.
-The defaults (8000 / 6500 / 7500) are guesses. Check your bike's real redline.
+The defaults (8000 / 6000 / 7000) are guesses. Check your bike's real redline.
 
 Screens (BOOT button, short press cycles): speed and revs (speed in the middle of the RPM
 arc), revs only, speed only. Speed is shown in mph, converted from the bike's km/h value.
