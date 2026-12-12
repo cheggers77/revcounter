@@ -4,6 +4,7 @@
 #include "config.h"
 #include "gauge.h"
 #include "pin_config.h"
+#include "nav.h"
 #include "rpm_link.h"
 
 static bool demoMode = false;
@@ -113,5 +114,24 @@ void loop() {
   }
   const char *alertText = ((int32_t)(alertUntil - now) > 0) ? alertBuf : nullptr;
 
-  gaugeDraw(shownRpm, shownMph, screen, state, now, clockText, alertType, alertText);
+  // Navigation: the phone re-sends the current instruction every couple of seconds, so a
+  // route that goes quiet (Maps closed, phone disconnected) expires after NAV_TIMEOUT_MS.
+  static NavInfo nav;
+  static uint32_t navRxMs = 0;
+  if (RpmLink::takeNav(nav)) navRxMs = now;
+  const bool navActive = nav.maneuver != NAV_NONE && navRxMs != 0 && now - navRxMs < NAV_TIMEOUT_MS;
+
+  GaugeFrame f;
+  f.rpm = shownRpm;
+  f.speedMph = shownMph;
+  f.screen = screen;
+  f.state = state;
+  f.nowMs = now;
+  f.clockText = clockText;
+  f.alertType = alertType;
+  f.alertText = alertText;
+  f.nav = navActive ? &nav : nullptr;
+  // Pop up on the other screens when the next turn is close.
+  f.navPopup = navActive && nav.metres != 0xFFFF && nav.metres <= NAV_POPUP_M;
+  gaugeDraw(f);
 }

@@ -21,6 +21,24 @@ char g_alert[ALERT_MAX_LEN + 1] = {0};
 char g_alertType = 0;
 uint32_t g_alertSeq = 0;
 
+// Latest navigation instruction. Written by the BLE task, read by loop().
+portMUX_TYPE g_navMux = portMUX_INITIALIZER_UNLOCKED;
+NavInfo g_nav;
+uint32_t g_navSeq = 0;
+
+// Copies up to maxLen printable ASCII bytes from v[start..] into out (NUL-terminated).
+// Stops at the first NUL (fields are NUL-padded).
+template <typename T>
+void copyAscii(const T &v, size_t start, size_t maxLen, char *out) {
+  size_t n = 0;
+  for (size_t i = start; i < v.length() && i < start + maxLen; i++) {
+    char ch = (char)v[i];
+    if (ch == 0) break;
+    if (ch >= 0x20 && ch <= 0x7E) out[n++] = ch;
+  }
+  out[n] = 0;
+}
+
 class ServerCb : public BLEServerCallbacks {
   void onConnect(BLEServer *) override { g_connected = true; }
   void onDisconnect(BLEServer *) override {
@@ -35,6 +53,22 @@ class RpmCb : public BLECharacteristicCallbacks {
     // length() and operator[] work for both.
     auto v = c->getValue();
     const uint32_t now = millis();
+
+    // Navigation message: bytes 0-1 = 0xFFFE marker (see rpm_link.h).
+    if (v.length() >= 6 && (uint8_t)v[0] == 0xFE && (uint8_t)v[1] == 0xFF) {
+      NavInfo n;
+      n.maneuver = (uint8_t)v[2];
+      n.exitNum = (uint8_t)v[3];
+      n.metres = (uint16_t)((uint8_t)v[4] | ((uint8_t)v[5] << 8));
+      copyAscii(v, 6, NAV_DIST_LEN, n.dist);
+      copyAscii(v, 6 + NAV_DIST_LEN, NAV_ROAD_LEN, n.road);
+      portENTER_CRITICAL(&g_navMux);
+      g_nav = n;
+      g_navSeq++;
+      portEXIT_CRITICAL(&g_navMux);
+      return;
+    }
+
     if (v.length() >= 8) {
       g_timeEpoch = (uint32_t)(uint8_t)v[4] | ((uint32_t)(uint8_t)v[5] << 8) |
                     ((uint32_t)(uint8_t)v[6] << 16) | ((uint32_t)(uint8_t)v[7] << 24);
@@ -81,6 +115,9 @@ namespace RpmLink {
 
 void begin() {
   BLEDevice::init(BLE_DEVICE_NAME);
+  // Allow bigger writes (nav messages are ~38 bytes). The phone requests the MTU;
+  // this sets the most we will accept.
+  BLEDevice::setMTU(BLE_MTU);
   BLEServer *server = BLEDevice::createServer();
   server->setCallbacks(new ServerCb());
 
@@ -101,6 +138,19 @@ bool clientConnected() { return g_connected; }
 uint16_t rpm() { return g_rpm; }
 int speedKmh() { return g_speedKmh; }
 uint32_t lastUpdateMs() { return g_lastMs; }
+
+bool takeNav(NavInfo &out) {
+  static uint32_t seen = 0;
+  bool fresh = false;
+  portENTER_CRITICAL(&g_navMux);
+  if (g_navSeq != seen) {
+    seen = g_navSeq;
+    out = g_nav;
+    fresh = true;
+  }
+  portEXIT_CRITICAL(&g_navMux);
+  return fresh;
+}
 
 bool takeAlert(char &type, char *buf, size_t n) {
   static uint32_t seen = 0;

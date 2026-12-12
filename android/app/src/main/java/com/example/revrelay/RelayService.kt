@@ -22,6 +22,7 @@ object RelayState {
     @Volatile var rpm = -1
     @Volatile var speedKmh = -1
     @Volatile var lastAlert = ""
+    @Volatile var navDebug = ""
     @Volatile var running = false
 }
 
@@ -224,6 +225,8 @@ class RelayService : Service() {
     private fun espLoop() {
         val link = EspLink(applicationContext)
         var lastTimeOnly = 0L
+        var sentNavVersion = -1
+        var lastNavSend = 0L
         while (run) {
             if (!link.connected) {
                 RelayState.esp = "Searching for gauge..."
@@ -231,15 +234,21 @@ class RelayService : Service() {
                     sleepQuiet(1000)
                     continue
                 }
-                RelayState.esp = "Connected to gauge"
-                lastTimeOnly = 0L  // set the gauge clock straight away
+                RelayState.esp = "Connected to gauge (MTU ${link.mtu})"
+                lastTimeOnly = 0L     // set the gauge clock straight away
+                sentNavVersion = -1   // and re-send the current route
             }
             val now = System.currentTimeMillis()
             val fresh = now - latestAt < STALE_MS
             val speed = if (now - latestSpeedAt < SPEED_STALE_MS) latestSpeedKmh else -1
-            // With bike data: every 100 ms (time rides along). Without: time only, once a second,
-            // so the clock is set even when the bike adapter is not connected.
+            // One write per 100 ms loop, in priority order:
+            //  1. an alert (message / call),
+            //  2. navigation when it changed, or every 2 s while a route is active (keep-alive),
+            //  3. bike data (time rides along),
+            //  4. time only, once a second, so the clock is set without the bike adapter.
             val alert = AlertBus.take()
+            val (navVersion, nav) = NavBus.snapshot()
+            val navDue = navVersion != sentNavVersion || (nav != null && now - lastNavSend >= 2000)
             val ok = when {
                 alert != null -> {
                     RelayState.lastAlert = when (alert.type) {
@@ -249,6 +258,11 @@ class RelayService : Service() {
                         else -> "WhatsApp: ${alert.text}"
                     }
                     if (fresh) link.send(latestRpm, speed, alert) else link.send(-1, -1, alert)
+                }
+                navDue -> {
+                    sentNavVersion = navVersion
+                    lastNavSend = now
+                    link.sendNav(nav)
                 }
                 fresh -> link.send(latestRpm, speed)
                 now - lastTimeOnly >= 1000 -> {

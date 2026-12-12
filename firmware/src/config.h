@@ -11,6 +11,10 @@
 #define ALERT_SHOW_MS   5000  // how long a WhatsApp sender pop-up stays on screen
 #define ALERT_CALL_MS  20000  // max time a caller pop-up stays (cleared early when answered/ended)
 
+// ---- Navigation ----
+#define NAV_POPUP_M     400   // show the turn pop-up on other screens within this distance (~0.25 mi)
+#define NAV_TIMEOUT_MS 10000  // no nav update for this long => treat the route as ended
+
 // ---- BLE ----
 #define BLE_DEVICE_NAME "RevCounter"
 // Must match android/.../Uuids.kt

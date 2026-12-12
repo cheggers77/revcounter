@@ -1,6 +1,8 @@
 #pragma once
 #include <Arduino.h>
 
+#include "nav.h"
+
 enum class GaugeState : uint8_t {
   Waiting,  // no phone connected
   NoData,   // phone connected but RPM stale
@@ -13,13 +15,23 @@ enum class GaugeScreen : uint8_t {
   SpeedAndRevs,  // revs arc with speed in the middle
   RevsOnly,
   SpeedOnly,
+  Nav,           // turn-by-turn from Google Maps
   Count
 };
 
+// Everything needed to draw one frame.
+struct GaugeFrame {
+  float rpm = 0;
+  float speedMph = -1;  // < 0 = no speed (shown as ---)
+  GaugeScreen screen = GaugeScreen::SpeedAndRevs;
+  GaugeState state = GaugeState::Waiting;
+  uint32_t nowMs = 0;
+  const char *clockText = nullptr;  // "HH:MM", or nullptr for none
+  char alertType = 0;               // ALERT_MESSAGE / ALERT_CALL / ALERT_WA_CALL
+  const char *alertText = nullptr;  // name for the alert pop-up, or nullptr for none
+  const NavInfo *nav = nullptr;     // active route, or nullptr for none
+  bool navPopup = false;            // show a turn pop-up over a non-Nav screen
+};
+
 bool gaugeBegin();
-// speedMph < 0 means "no speed available" (shown as ---).
-// clockText: "HH:MM" to show at the bottom of every screen, or nullptr for none.
-// alertType/alertText: pop-up (ALERT_MESSAGE, ALERT_CALL, ALERT_WA_CALL) with a name,
-// or alertText == nullptr for none.
-void gaugeDraw(float rpm, float speedMph, GaugeScreen screen, GaugeState state, uint32_t nowMs,
-               const char *clockText, char alertType, const char *alertText);
+void gaugeDraw(const GaugeFrame &f);

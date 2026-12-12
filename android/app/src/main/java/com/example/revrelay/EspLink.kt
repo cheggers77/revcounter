@@ -40,6 +40,15 @@ class EspLink(private val ctx: Context) {
         private set
     @Volatile private var servicesOk = false
 
+    /** Negotiated ATT MTU; a write can carry mtu - 3 bytes. */
+    @Volatile var mtu = 23
+        private set
+    private var mtuLatch = CountDownLatch(1)
+
+    private companion object {
+        const val REQUEST_MTU = 185  // matches BLE_MTU in firmware/src/rpm_link.h
+    }
+
     private val callback = object : BluetoothGattCallback() {
         override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
             if (newState == BluetoothProfile.STATE_CONNECTED) {
@@ -53,6 +62,11 @@ class EspLink(private val ctx: Context) {
         override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
             servicesOk = status == BluetoothGatt.GATT_SUCCESS
             servicesLatch.countDown()
+        }
+
+        override fun onMtuChanged(g: BluetoothGatt, newMtu: Int, status: Int) {
+            if (status == BluetoothGatt.GATT_SUCCESS) mtu = newMtu
+            mtuLatch.countDown()
         }
     }
 
@@ -94,6 +108,13 @@ class EspLink(private val ctx: Context) {
             return false
         }
         rpmChar = ch
+
+        // Ask for a bigger MTU so nav messages carry the full road name. If it fails we
+        // keep the default 23 (20-byte writes) and nav road names are cut short.
+        mtu = 23
+        mtuLatch = CountDownLatch(1)
+        if (g.requestMtu(REQUEST_MTU)) mtuLatch.await(3, TimeUnit.SECONDS)
+
         connected = true
         return true
     }
@@ -118,6 +139,33 @@ class EspLink(private val ctx: Context) {
             (local and 0xFF).toByte(), ((local shr 8) and 0xFF).toByte(),
             ((local shr 16) and 0xFF).toByte(), ((local ushr 24) and 0xFF).toByte()
         ) + alertBytes(alert)
+        return write(g, ch, bytes)
+    }
+
+    /**
+     * Sends a navigation message (see firmware/src/rpm_link.h): 0xFE 0xFF marker, maneuver,
+     * exit, distance in metres (uint16, 0xFFFF unknown), 8-byte distance text, road name.
+     * nav == null sends "route ended". The road is cut to fit the negotiated MTU.
+     */
+    fun sendNav(nav: NavInfo?): Boolean {
+        val g = gatt ?: return false
+        val ch = rpmChar ?: return false
+        if (!connected) return false
+        val n = nav ?: NavInfo(NavInfo.NONE)
+        val metres = if (n.metres < 0) 0xFFFF else n.metres.coerceIn(0, 65534)
+        val dist = ByteArray(NavInfo.DIST_LEN)
+        n.distText.toByteArray(Charsets.US_ASCII).take(NavInfo.DIST_LEN).forEachIndexed { i, b -> dist[i] = b }
+        val header = byteArrayOf(
+            0xFE.toByte(), 0xFF.toByte(),
+            n.maneuver.toByte(), n.exitNum.coerceIn(0, 255).toByte(),
+            (metres and 0xFF).toByte(), ((metres shr 8) and 0xFF).toByte()
+        ) + dist
+        val roadRoom = (mtu - 3 - header.size).coerceAtLeast(0)
+        val road = n.road.toByteArray(Charsets.US_ASCII).take(minOf(roadRoom, NavInfo.ROAD_LEN)).toByteArray()
+        return write(g, ch, header + road)
+    }
+
+    private fun write(g: BluetoothGatt, ch: BluetoothGattCharacteristic, bytes: ByteArray): Boolean {
         val type = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
         return if (Build.VERSION.SDK_INT >= 33) {
             g.writeCharacteristic(ch, bytes, type) == BluetoothStatusCodes.SUCCESS

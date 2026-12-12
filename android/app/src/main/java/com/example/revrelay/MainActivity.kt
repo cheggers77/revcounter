@@ -23,6 +23,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.TextView
+import kotlin.math.roundToInt
 
 /** Minimal UI: pick the OBD adapter, pick transport, start/stop the relay. */
 @SuppressLint("MissingPermission")
@@ -52,7 +53,8 @@ class MainActivity : Activity() {
                 append("Speed: $mph mph\n")
                 val access = if (AlertPrefs.hasNotificationAccess(this@MainActivity)) "granted" else "NOT granted"
                 append("Notification access: $access\n")
-                append("Last alert: ${RelayState.lastAlert.ifEmpty { "-" }}")
+                append("Last alert: ${RelayState.lastAlert.ifEmpty { "-" }}\n")
+                append("Nav debug: ${RelayState.navDebug.ifEmpty { "- (start Google Maps navigation)" }}")
             }
             handler.postDelayed(this, 500)
         }
@@ -140,6 +142,24 @@ class MainActivity : Activity() {
             }
         })
 
+        // ---- Navigation (Google Maps) ----
+        add(TextView(this).apply {
+            text = "\nNavigation (Google Maps turn-by-turn)"
+            textSize = 16f
+        })
+        add(CheckBox(this).apply {
+            text = "Show Google Maps directions on gauge"
+            isChecked = AlertPrefs.navEnabled(this@MainActivity)
+            setOnCheckedChangeListener { _, on ->
+                AlertPrefs.setNavEnabled(this@MainActivity, on)
+                if (!on) NavBus.update(null)
+            }
+        })
+        add(Button(this).apply {
+            text = "Test navigation (30 s simulated route)"
+            setOnClickListener { runTestRoute() }
+        })
+
         status = TextView(this).apply { textSize = 16f; setPadding(0, pad, 0, 0) }
         add(status)
         setContentView(ScrollView(this).apply { addView(root) })
@@ -157,6 +177,46 @@ class MainActivity : Activity() {
         handler.removeCallbacks(poll)
         super.onPause()
     }
+
+    // ---- simulated route ----
+
+    private var testRouteRunning = false
+
+    /**
+     * Feeds Maps-style notification text through the real parser, so this tests the parser
+     * and the gauge display together: a left turn, a roundabout, then the destination.
+     */
+    private fun runTestRoute() {
+        if (testRouteRunning) return
+        testRouteRunning = true
+        val legs = listOf(
+            "Turn left onto High St",
+            "At the roundabout, take the 2nd exit onto A34",
+            "Your destination is on the right",
+        )
+        val stepMs = 500L
+        val stepsPerLeg = 20   // 10 s per leg, distance counts down 500 m -> 0
+        for (i in 0 until legs.size * stepsPerLeg) {
+            handler.postDelayed({
+                val leg = legs[i / stepsPerLeg]
+                val metres = 500 - (i % stepsPerLeg) * 25
+                val nav = NavParser.parse(listOf(ukDistance(metres), leg, null))
+                NavBus.update(nav)
+                RelayState.navDebug = "TEST: ${ukDistance(metres)} | $leg\n=> ${NavInfo.name(nav.maneuver)}" +
+                    (if (nav.exitNum > 0) " exit ${nav.exitNum}" else "") + ", road=[${nav.road}]"
+            }, i * stepMs)
+        }
+        handler.postDelayed({
+            NavBus.update(null)
+            RelayState.navDebug = "TEST: route ended"
+            testRouteRunning = false
+        }, legs.size * stepsPerLeg * stepMs)
+    }
+
+    /** UK-style distance text like Maps uses: yards when close, miles otherwise. */
+    private fun ukDistance(metres: Int): String =
+        if (metres < 400) "${((metres * 1.0936) / 10).roundToInt() * 10} yd"
+        else String.format(java.util.Locale.UK, "%.1f mi", metres / 1609.344)
 
     // ---- permissions ----
 

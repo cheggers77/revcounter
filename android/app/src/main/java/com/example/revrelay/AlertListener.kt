@@ -37,6 +37,7 @@ object AlertPrefs {
     private const val FILE = "revrelay"
     private const val KEY_WHATSAPP = "whatsapp_alerts"
     private const val KEY_CALLS = "call_alerts"
+    private const val KEY_NAV = "nav"
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 
@@ -45,6 +46,9 @@ object AlertPrefs {
 
     fun callsEnabled(ctx: Context) = prefs(ctx).getBoolean(KEY_CALLS, true)
     fun setCallsEnabled(ctx: Context, on: Boolean) = prefs(ctx).edit().putBoolean(KEY_CALLS, on).apply()
+
+    fun navEnabled(ctx: Context) = prefs(ctx).getBoolean(KEY_NAV, true)
+    fun setNavEnabled(ctx: Context, on: Boolean) = prefs(ctx).edit().putBoolean(KEY_NAV, on).apply()
 
     /** True if the user has granted this app notification access. */
     fun hasNotificationAccess(ctx: Context): Boolean {
@@ -63,6 +67,7 @@ object AlertPrefs {
 class AlertListener : NotificationListenerService() {
 
     companion object {
+        private const val MAPS = "com.google.android.apps.maps"
         private const val WHATSAPP = "com.whatsapp"
         private val WHATSAPP_PACKAGES = setOf(WHATSAPP, "com.whatsapp.w4b")
         private const val MAX_AGE_MS = 60_000L
@@ -95,7 +100,9 @@ class AlertListener : NotificationListenerService() {
         val n = sbn.notification ?: return
         if ((n.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
 
-        if (n.category == Notification.CATEGORY_CALL) {
+        if (sbn.packageName == MAPS && isNavigation(n)) {
+            handleNav(sbn, n)
+        } else if (n.category == Notification.CATEGORY_CALL) {
             handleCall(sbn, n)
         } else if (sbn.packageName in WHATSAPP_PACKAGES) {
             handleMessage(sbn, n)
@@ -104,6 +111,42 @@ class AlertListener : NotificationListenerService() {
 
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
         if (ringing.remove(sbn.key)) AlertBus.post(Alert(Alert.CLEAR, ""))
+        if (sbn.key == navKey) {
+            navKey = null
+            NavBus.update(null)  // navigation ended
+            RelayState.navDebug = "Navigation ended"
+        }
+    }
+
+    // ---- Google Maps navigation -------------------------------------------------------
+
+    private var navKey: String? = null
+
+    /** The ongoing turn-by-turn notification (not "rate this place" and the like). */
+    private fun isNavigation(n: Notification): Boolean =
+        n.category == "navigation" || (n.flags and Notification.FLAG_ONGOING_EVENT) != 0
+
+    private fun handleNav(sbn: StatusBarNotification, n: Notification) {
+        if (!AlertPrefs.navEnabled(this)) {
+            if (navKey != null) NavBus.update(null)
+            navKey = null
+            return
+        }
+        val ex = n.extras
+        val title = ex?.getCharSequence(Notification.EXTRA_TITLE)?.toString()
+        val text = ex?.getCharSequence(Notification.EXTRA_TEXT)?.toString()
+        val big = ex?.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()
+        val sub = ex?.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()
+
+        val nav = NavParser.parse(listOf(title, text, big))
+        navKey = sbn.key
+        NavBus.update(nav)
+
+        // Raw text for the debug line in the app, to fix the parser from real examples.
+        RelayState.navDebug = "title=[${title.orEmpty()}] text=[${text.orEmpty()}] " +
+            "big=[${big.orEmpty()}] sub=[${sub.orEmpty()}]\n=> ${NavInfo.name(nav.maneuver)}" +
+            (if (nav.exitNum > 0) " exit ${nav.exitNum}" else "") +
+            ", ${nav.distText.ifEmpty { "?" }} (${nav.metres} m), road=[${nav.road}]"
     }
 
     // ---- calls ------------------------------------------------------------------------

@@ -1,15 +1,28 @@
 #pragma once
 #include <Arduino.h>
 
-// BLE peripheral that receives data from the phone. Payload (all little-endian):
+#include "nav.h"
+
+// BLE peripheral that receives data from the phone. All values little-endian.
+//
+// Data message:
 //   bytes 0-1  RPM (uint16). 0xFFFF = no bike data in this message (time only).
 //   bytes 2-3  speed in km/h (uint16). 0xFFFF = unknown.            [optional]
 //   bytes 4-7  local time, seconds since 1970-01-01 in local time   [optional]
 //   byte  8    alert type: 'W' message, 'C' phone call, 'V' WhatsApp call, 'X' clear [optional]
 //   bytes 9..  alert name, ASCII, up to ALERT_MAX_LEN                [optional]
-// 2- and 4-byte payloads from older app versions are still accepted.
-// The whole payload fits the default 20-byte BLE write (8 + 1 + 11).
+//   2- and 4-byte payloads from older app versions are still accepted.
+//   Fits the default 20-byte BLE write (8 + 1 + 11).
+//
+// Navigation message (bytes 0-1 = 0xFE 0xFF, i.e. 0xFFFE, never a real RPM):
+//   byte  2    maneuver (NavManeuver, 0 = route ended)
+//   byte  3    roundabout exit number (0 = none/unknown)
+//   bytes 4-5  distance to the maneuver in metres (uint16, 0xFFFF = unknown)
+//   bytes 6-13 distance text as Maps shows it, ASCII, NUL-padded (NAV_DIST_LEN)
+//   bytes 14.. road name, ASCII (up to NAV_ROAD_LEN)
+//   Needs a raised MTU for the full road name; with the default MTU it is cut to 6 chars.
 #define ALERT_MAX_LEN 11
+#define BLE_MTU 185
 
 #define ALERT_MESSAGE 'W'
 #define ALERT_CALL    'C'
@@ -28,4 +41,7 @@ bool takeTime(uint32_t &localEpoch, uint32_t &rxMs);
 
 // Returns true once per newly received alert, giving its type and name (empty for clear).
 bool takeAlert(char &type, char *buf, size_t n);
+
+// Returns true once per newly received navigation message.
+bool takeNav(NavInfo &out);
 }  // namespace RpmLink

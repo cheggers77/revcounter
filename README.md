@@ -27,6 +27,7 @@ unverified until they have been tested on the board, the phone and the bike.
 | Service UUID | `7d6c0001-5a3b-4f1e-9c2d-1b8e4a6f0001` |
 | RPM characteristic | `7d6c0002-5a3b-4f1e-9c2d-1b8e4a6f0001` (write / write without response) |
 | Payload | Little-endian: `uint16` RPM (`0xFFFF` = no bike data, time only), `uint16` speed in km/h (`0xFFFF` = unknown), `uint32` phone local time in seconds since 1970 (timezone and summer time applied). Optionally followed by an alert: 1 type byte (`W` WhatsApp message, `C` phone call, `V` WhatsApp call, `X` clear call) and up to 11 ASCII name bytes. Max 20 bytes. 2- and 4-byte payloads are also accepted |
+| Navigation message | Starts `FE FF` (0xFFFE, never a real RPM), then maneuver code (see `firmware/src/nav.h`, 0 = route ended), roundabout exit number, `uint16` metres to the turn (`0xFFFF` = unknown), 8-byte distance text as Maps shows it, then the road name (up to 24 chars). Needs the raised MTU (the app requests 185); with the default MTU the road name is cut to 6 characters |
 
 The same UUIDs live in `firmware/src/config.h` and `android/.../Uuids.kt`.
 
@@ -40,7 +41,8 @@ Tunables are in `firmware/src/config.h`: `MAX_RPM`, `SHIFT_RPM`, `REDLINE_RPM`, 
 The defaults (8000 / 5000 / 6000) are guesses. Check your bike's real redline.
 
 Screens (BOOT button, short press cycles): speed and revs (speed in the middle of the RPM
-arc), revs only, speed only. Speed is shown in mph, converted from the bike's km/h value.
+arc), revs only, speed only, navigation. Speed is shown in mph, converted from the bike's km/h
+value.
 Hold BOOT for 1 second to toggle a demo sweep (no phone needed).
 
 Clock: a 24-hour `HH:MM` clock is shown at the bottom of every screen. The phone sets it
@@ -74,6 +76,34 @@ If your adapter is a BLE model, Auto-detect uses BLE. If it is Classic, it uses 
 type is unknown, it tries SPP then BLE. BLE adapters are discovered generically (first
 service with a notify and a write characteristic), which works for common FFF0/FFE0/18F0
 layouts but is untested against your exact adapter.
+
+## Navigation (Google Maps)
+
+While Google Maps is navigating, the app reads its turn-by-turn notification (same
+notification access as the alerts) and sends the next turn to the gauge:
+
+- **Nav screen** (4th screen on the BOOT button): a large arrow for the turn, the distance
+  as Maps shows it, the road name, speed at the top and the clock at the bottom.
+  "NO ROUTE" when nothing is being navigated.
+- **Turn pop-up** on the other screens when the next turn is within about 400 m
+  (a quarter of a mile). A message or call pop-up takes priority over it.
+
+Recognised turns: straight / continue, left, right, slight and sharp left/right, keep
+left/right, U-turn, merge, roundabout (with the exit number in the ring) and destination.
+Anything else shows a "?" with the distance and road. The route clears when Maps' notification
+goes away, or after 10 seconds without updates.
+
+How it works: the app parses the notification's visible text (English wording such as
+"Turn left onto High St", distances like "0.3 mi" or "200 yd"). Google does not publish this
+format and can change it in any Maps update, so this is the most fragile feature here.
+
+Checking it:
+
+1. "Test navigation" in the app runs a 30-second simulated route (left turn, roundabout
+   2nd exit, destination) through the same parser and on to the gauge.
+2. With a real route running in Google Maps, the app's "Nav debug" line shows the raw
+   notification text and what it was parsed as. If a turn is wrong, that line has what is
+   needed to fix the parser.
 
 ## Alerts: WhatsApp messages and incoming calls
 
