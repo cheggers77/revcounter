@@ -12,3 +12,7 @@
 #define LCD_HEIGHT 466
 
 #define BOOT_BUTTON 0  // external pull-up, reads LOW when pressed
+
+// Shared onboard I2C bus (RTC PCF85063 at 0x51, touch, PMIC, IMU, ...)
+#define IIC_SDA 15
+#define IIC_SCL 14

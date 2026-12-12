@@ -1,5 +1,6 @@
 #include <Arduino.h>
 
+#include "clock.h"
 #include "config.h"
 #include "gauge.h"
 #include "pin_config.h"
@@ -40,6 +41,7 @@ void setup() {
   if (!gaugeBegin()) {
     Serial.println("Display init failed");
   }
+  Clock::begin();
   RpmLink::begin();
   Serial.println("Rev counter ready. BOOT: short = next screen, long = demo mode.");
 }
@@ -85,5 +87,11 @@ void loop() {
     if (shownMph < 0) shownMph = targetMph;
     shownMph += (targetMph - shownMph) * 0.35f;
   }
-  gaugeDraw(shownRpm, shownMph, screen, state, now);
+  // Time from the phone (sent even when the bike adapter is not connected).
+  uint32_t epoch, rxMs;
+  if (RpmLink::takeTime(epoch, rxMs)) Clock::sync(epoch, rxMs);
+  char clockBuf[8];
+  const char *clockText = Clock::format(clockBuf, sizeof(clockBuf)) ? clockBuf : nullptr;
+
+  gaugeDraw(shownRpm, shownMph, screen, state, now, clockText);
 }

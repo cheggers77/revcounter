@@ -11,6 +11,9 @@ volatile bool g_connected = false;
 volatile uint16_t g_rpm = 0;
 volatile uint32_t g_lastMs = 0;
 volatile int g_speedKmh = -1;
+volatile uint32_t g_timeEpoch = 0;
+volatile uint32_t g_timeRxMs = 0;
+volatile uint32_t g_timeSeq = 0;
 
 class ServerCb : public BLEServerCallbacks {
   void onConnect(BLEServer *) override { g_connected = true; }
@@ -25,15 +28,24 @@ class RpmCb : public BLECharacteristicCallbacks {
     // getValue() is std::string on Arduino-ESP32 2.x and String on 3.x;
     // length() and operator[] work for both.
     auto v = c->getValue();
+    const uint32_t now = millis();
+    if (v.length() >= 8) {
+      g_timeEpoch = (uint32_t)(uint8_t)v[4] | ((uint32_t)(uint8_t)v[5] << 8) |
+                    ((uint32_t)(uint8_t)v[6] << 16) | ((uint32_t)(uint8_t)v[7] << 24);
+      g_timeRxMs = now;
+      g_timeSeq = g_timeSeq + 1;  // published last, so main loop sees epoch/rxMs first
+    }
     if (v.length() >= 2) {
-      g_rpm = (uint16_t)((uint8_t)v[0] | ((uint8_t)v[1] << 8));
+      uint16_t r = (uint16_t)((uint8_t)v[0] | ((uint8_t)v[1] << 8));
+      if (r == 0xFFFF) return;  // time-only message: no bike data
+      g_rpm = r;
       if (v.length() >= 4) {
         uint16_t s = (uint16_t)((uint8_t)v[2] | ((uint8_t)v[3] << 8));
         g_speedKmh = (s == 0xFFFF) ? -1 : (int)s;
       } else {
         g_speedKmh = -1;
       }
-      g_lastMs = millis();
+      g_lastMs = now;
     }
   }
 };
@@ -63,5 +75,15 @@ bool clientConnected() { return g_connected; }
 uint16_t rpm() { return g_rpm; }
 int speedKmh() { return g_speedKmh; }
 uint32_t lastUpdateMs() { return g_lastMs; }
+
+bool takeTime(uint32_t &epoch, uint32_t &rxMs) {
+  static uint32_t seen = 0;
+  uint32_t seq = g_timeSeq;
+  if (seq == seen) return false;
+  seen = seq;
+  epoch = g_timeEpoch;
+  rxMs = g_timeRxMs;
+  return true;
+}
 
 }  // namespace RpmLink

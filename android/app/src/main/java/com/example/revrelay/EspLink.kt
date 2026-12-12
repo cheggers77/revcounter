@@ -15,6 +15,7 @@ import android.bluetooth.le.ScanSettings
 import android.content.Context
 import android.os.Build
 import android.os.ParcelUuid
+import java.util.TimeZone
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -88,18 +89,24 @@ class EspLink(private val ctx: Context) {
     }
 
     /**
-     * Sends 4 bytes (write without response): RPM as uint16 LE, then speed in km/h as
-     * uint16 LE. A speed of 0xFFFF means "unknown".
+     * Sends 8 bytes (write without response), all little-endian:
+     *  - RPM as uint16. rpm < 0 sends 0xFFFF, meaning "no bike data, time only".
+     *  - speed in km/h as uint16. 0xFFFF means "unknown".
+     *  - phone local time as uint32 seconds since 1970 (UTC offset and DST applied).
      */
     fun send(rpm: Int, speedKmh: Int): Boolean {
         val g = gatt ?: return false
         val ch = rpmChar ?: return false
         if (!connected) return false
-        val r = rpm.coerceIn(0, 65534)
+        val r = if (rpm < 0) 0xFFFF else rpm.coerceIn(0, 65534)
         val s = if (speedKmh < 0) 0xFFFF else speedKmh.coerceIn(0, 65534)
+        val nowMs = System.currentTimeMillis()
+        val local = ((nowMs + TimeZone.getDefault().getOffset(nowMs)) / 1000L).toInt()
         val bytes = byteArrayOf(
             (r and 0xFF).toByte(), ((r shr 8) and 0xFF).toByte(),
-            (s and 0xFF).toByte(), ((s shr 8) and 0xFF).toByte()
+            (s and 0xFF).toByte(), ((s shr 8) and 0xFF).toByte(),
+            (local and 0xFF).toByte(), ((local shr 8) and 0xFF).toByte(),
+            ((local shr 16) and 0xFF).toByte(), ((local ushr 24) and 0xFF).toByte()
         )
         val type = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
         return if (Build.VERSION.SDK_INT >= 33) {

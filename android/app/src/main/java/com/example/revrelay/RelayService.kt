@@ -222,6 +222,7 @@ class RelayService : Service() {
 
     private fun espLoop() {
         val link = EspLink(applicationContext)
+        var lastTimeOnly = 0L
         while (run) {
             if (!link.connected) {
                 RelayState.esp = "Searching for gauge..."
@@ -230,11 +231,22 @@ class RelayService : Service() {
                     continue
                 }
                 RelayState.esp = "Connected to gauge"
+                lastTimeOnly = 0L  // set the gauge clock straight away
             }
             val now = System.currentTimeMillis()
             val fresh = now - latestAt < STALE_MS
             val speed = if (now - latestSpeedAt < SPEED_STALE_MS) latestSpeedKmh else -1
-            if (fresh && !link.send(latestRpm, speed)) {
+            // With bike data: every 100 ms (time rides along). Without: time only, once a second,
+            // so the clock is set even when the bike adapter is not connected.
+            val ok = when {
+                fresh -> link.send(latestRpm, speed)
+                now - lastTimeOnly >= 1000 -> {
+                    lastTimeOnly = now
+                    link.send(-1, -1)
+                }
+                else -> true
+            }
+            if (!ok) {
                 link.close()
                 RelayState.esp = "Gauge connection lost"
             }

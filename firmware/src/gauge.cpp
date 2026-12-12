@@ -145,7 +145,8 @@ bool gaugeBegin() {
   return true;
 }
 
-void gaugeDraw(float rpm, float speedMph, GaugeScreen screen, GaugeState state, uint32_t nowMs) {
+void gaugeDraw(float rpm, float speedMph, GaugeScreen screen, GaugeState state, uint32_t nowMs,
+               const char *clockText) {
   const bool live = (state == GaugeState::Live || state == GaugeState::Demo);
   if (!live) rpm = 0;
   if (rpm < 0) rpm = 0;
@@ -189,6 +190,11 @@ void gaugeDraw(float rpm, float speedMph, GaugeScreen screen, GaugeState state, 
     }
     default:
       break;
+  }
+
+  // Clock in the open gap at the bottom, below the ends of the arc.
+  if (clockText != nullptr) {
+    centerText(clockText, CX, CY + 180, 3, C_TICK);
   }
 
   cv->flush();

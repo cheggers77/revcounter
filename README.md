@@ -27,7 +27,7 @@ real hardware.
 | Device name | `RevCounter` |
 | Service UUID | `7d6c0001-5a3b-4f1e-9c2d-1b8e4a6f0001` |
 | RPM characteristic | `7d6c0002-5a3b-4f1e-9c2d-1b8e4a6f0001` (write / write without response) |
-| Payload | 4 bytes: `uint16` LE RPM, then `uint16` LE speed in km/h (`0xFFFF` = unknown). A 2-byte payload (RPM only) is also accepted |
+| Payload | 8 bytes, little-endian: `uint16` RPM (`0xFFFF` = no bike data, time only), `uint16` speed in km/h (`0xFFFF` = unknown), `uint32` phone local time in seconds since 1970 (timezone and summer time applied). 2- and 4-byte payloads are also accepted |
 
 The same UUIDs live in `firmware/src/config.h` and `android/.../Uuids.kt`.
 
@@ -43,6 +43,12 @@ The defaults (8000 / 6000 / 7000) are guesses. Check your bike's real redline.
 Screens (BOOT button, short press cycles): speed and revs (speed in the middle of the RPM
 arc), revs only, speed only. Speed is shown in mph, converted from the bike's km/h value.
 Hold BOOT for 1 second to toggle a demo sweep (no phone needed).
+
+Clock: a 24-hour `HH:MM` clock is shown at the bottom of every screen. The phone sets it
+(once a second, even when the bike adapter is not connected) and the time is saved in the
+board's PCF85063 RTC, so it shows after a power cycle before the phone connects. Whether the
+RTC keeps time while the board is unpowered depends on the board's backup supply; if it has
+none, the clock appears once the phone connects.
 
 Corporate networks that re-sign HTTPS (for example Zscaler) can make PlatformIO's package
 downloads fail with `CERTIFICATE_VERIFY_FAILED`. If that happens, add your network's root
