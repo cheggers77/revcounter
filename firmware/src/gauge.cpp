@@ -1,0 +1,157 @@
+#include "gauge.h"
+
+#include <Arduino_GFX_Library.h>
+#include <math.h>
+
+#include "config.h"
+#include "pin_config.h"
+
+namespace {
+
+Arduino_DataBus *bus = new Arduino_ESP32QSPI(
+    LCD_CS, LCD_SCLK, LCD_SDIO0, LCD_SDIO1, LCD_SDIO2, LCD_SDIO3);
+Arduino_CO5300 *panel = new Arduino_CO5300(
+    bus, LCD_RESET, 0 /* rotation */, LCD_WIDTH, LCD_HEIGHT, 6, 0, 0, 0);
+// Full-frame buffer in PSRAM; drawn off-screen then pushed in one go (no flicker).
+Arduino_Canvas *cv = new Arduino_Canvas(LCD_WIDTH, LCD_HEIGHT, panel);
+
+constexpr int CX = LCD_WIDTH / 2;
+constexpr int CY = LCD_HEIGHT / 2;
+constexpr float START_DEG = 135.0f;  // bottom-left; angles grow clockwise on screen
+constexpr float SWEEP_DEG = 270.0f;
+constexpr int SEGMENTS = 80;
+constexpr float R_OUT = 215.0f;
+constexpr float R_IN = 175.0f;
+
+constexpr uint16_t rgb(uint8_t r, uint8_t g, uint8_t b) {
+  return ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3);
+}
+constexpr uint16_t C_BLACK = 0x0000;
+constexpr uint16_t C_OFF = rgb(28, 28, 32);
+constexpr uint16_t C_NORMAL = rgb(240, 240, 240);
+constexpr uint16_t C_SHIFT = rgb(255, 170, 0);
+constexpr uint16_t C_RED = rgb(255, 40, 30);
+constexpr uint16_t C_IDLE = rgb(110, 110, 120);
+constexpr uint16_t C_TICK = rgb(150, 150, 160);
+
+void polar(float deg, float r, int16_t &x, int16_t &y) {
+  float a = deg * DEG_TO_RAD;
+  x = CX + (int16_t)lroundf(cosf(a) * r);
+  y = CY + (int16_t)lroundf(sinf(a) * r);
+}
+
+void quad(float d0, float d1, float rin, float rout, uint16_t col) {
+  int16_t x0, y0, x1, y1, x2, y2, x3, y3;
+  polar(d0, rout, x0, y0);
+  polar(d1, rout, x1, y1);
+  polar(d1, rin, x2, y2);
+  polar(d0, rin, x3, y3);
+  cv->fillTriangle(x0, y0, x1, y1, x2, y2, col);
+  cv->fillTriangle(x0, y0, x2, y2, x3, y3, col);
+}
+
+void centerText(const char *s, int cx, int cy, uint8_t size, uint16_t col) {
+  int16_t x1, y1;
+  uint16_t w, h;
+  cv->setTextSize(size);
+  cv->getTextBounds(s, 0, 0, &x1, &y1, &w, &h);
+  cv->setCursor(cx - (int)w / 2 - x1, cy - (int)h / 2 - y1);
+  cv->setTextColor(col);
+  cv->print(s);
+}
+
+uint16_t colorForRpm(float rpm, bool live) {
+  if (!live) return C_IDLE;
+  if (rpm >= REDLINE_RPM) return C_RED;
+  if (rpm >= SHIFT_RPM) return C_SHIFT;
+  return C_NORMAL;
+}
+
+}  // namespace
+
+bool gaugeBegin() {
+  if (!panel->begin()) return false;
+  if (!cv->begin(GFX_SKIP_OUTPUT_BEGIN)) return false;  // panel already started
+  panel->setBrightness(BRIGHTNESS);
+  cv->fillScreen(C_BLACK);
+  cv->flush();
+  return true;
+}
+
+void gaugeDraw(float rpm, GaugeState state, uint32_t nowMs) {
+  const bool live = (state == GaugeState::Live || state == GaugeState::Demo);
+  if (!live) rpm = 0;
+  if (rpm < 0) rpm = 0;
+  if (rpm > MAX_RPM) rpm = MAX_RPM;
+
+  cv->fillScreen(C_BLACK);
+
+  // Shift ring around the edge: steady amber above SHIFT, flashing red above REDLINE.
+  if (live && rpm >= SHIFT_RPM) {
+    bool show = true;
+    uint16_t col = C_SHIFT;
+    if (rpm >= REDLINE_RPM) {
+      col = C_RED;
+      show = ((nowMs / 100) % 2) == 0;
+    }
+    if (show) {
+      cv->fillCircle(CX, CY, CX - 1, col);
+      cv->fillCircle(CX, CY, CX - 9, C_BLACK);
+    }
+  }
+
+  // Segmented arc.
+  const float segDeg = SWEEP_DEG / SEGMENTS;
+  for (int i = 0; i < SEGMENTS; i++) {
+    float segStartRpm = (float)i / SEGMENTS * MAX_RPM;
+    float segMidRpm = ((float)i + 0.5f) / SEGMENTS * MAX_RPM;
+    bool lit = live && (segStartRpm < rpm);
+    uint16_t col = lit ? colorForRpm(segMidRpm, true) : C_OFF;
+    float d0 = START_DEG + i * segDeg + 0.4f;
+    float d1 = START_DEG + (i + 1) * segDeg - 0.4f;
+    quad(d0, d1, R_IN, R_OUT, col);
+  }
+
+  // Ticks and labels every 1000 rpm.
+  for (int k = 0; k * 1000 <= MAX_RPM; k++) {
+    float deg = START_DEG + SWEEP_DEG * ((float)k * 1000 / MAX_RPM);
+    int16_t xa, ya, xb, yb, xl, yl;
+    polar(deg, R_IN - 4, xa, ya);
+    polar(deg, R_IN - 16, xb, yb);
+    uint16_t tc = ((k * 1000) >= REDLINE_RPM) ? C_RED : C_TICK;
+    cv->drawLine(xa, ya, xb, yb, tc);
+    cv->drawLine(xa + 1, ya, xb + 1, yb, tc);
+    polar(deg, R_IN - 36, xl, yl);
+    char lbl[4];
+    snprintf(lbl, sizeof(lbl), "%d", k);
+    centerText(lbl, xl, yl, 3, tc);
+  }
+
+  // Big numeric readout.
+  char num[8];
+  int shown = ((int)(rpm + 5) / 10) * 10;
+  if (live) {
+    snprintf(num, sizeof(num), "%d", shown);
+  } else {
+    snprintf(num, sizeof(num), "---");
+  }
+  centerText(num, CX, CY - 5, 8, colorForRpm(rpm, live));
+  centerText("RPM", CX, CY + 60, 3, C_TICK);
+
+  // Status line.
+  switch (state) {
+    case GaugeState::Waiting:
+      centerText("WAITING FOR PHONE", CX, CY + 115, 2, C_IDLE);
+      break;
+    case GaugeState::NoData:
+      centerText("NO DATA", CX, CY + 115, 2, C_SHIFT);
+      break;
+    case GaugeState::Demo:
+      centerText("DEMO", CX, CY + 115, 2, C_SHIFT);
+      break;
+    default:
+      break;
+  }
+
+  cv->flush();
+}

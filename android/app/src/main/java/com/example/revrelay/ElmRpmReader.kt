@@ -1,0 +1,34 @@
+package com.example.revrelay
+
+/** Talks standard ELM327 AT commands and reads engine RPM (OBD-II Mode 01 PID 0C). */
+class ElmRpmReader(private val t: ObdTransport) {
+
+    fun init(): Boolean {
+        // ATZ reset, echo off, linefeeds off, spaces off, headers off, auto protocol.
+        for (cmd in listOf("ATZ", "ATE0", "ATL0", "ATS0", "ATH0", "ATSP0")) {
+            if (!t.write("$cmd\r")) return false
+            val reply = t.readReply(if (cmd == "ATZ") 4000 else 2000)
+            if (reply == null && cmd != "ATZ") return false
+        }
+        return true
+    }
+
+    /** Returns RPM, or null if the bike did not answer with a valid value. */
+    fun readRpm(): Int? {
+        if (!t.write("010C\r")) return null
+        // First request can take several seconds while the adapter searches for the protocol.
+        val reply = t.readReply(8000) ?: return null
+        return parse(reply)
+    }
+
+    companion object {
+        fun parse(reply: String): Int? {
+            val s = reply.uppercase().filter { it.isLetterOrDigit() }
+            val i = s.indexOf("410C")
+            if (i < 0 || s.length < i + 8) return null
+            val a = s.substring(i + 4, i + 6).toIntOrNull(16) ?: return null
+            val b = s.substring(i + 6, i + 8).toIntOrNull(16) ?: return null
+            return (a * 256 + b) / 4
+        }
+    }
+}

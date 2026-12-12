@@ -1,0 +1,117 @@
+package com.example.revrelay
+
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothGatt
+import android.bluetooth.BluetoothGattCallback
+import android.bluetooth.BluetoothGattCharacteristic
+import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothProfile
+import android.bluetooth.BluetoothStatusCodes
+import android.bluetooth.le.ScanCallback
+import android.bluetooth.le.ScanFilter
+import android.bluetooth.le.ScanResult
+import android.bluetooth.le.ScanSettings
+import android.content.Context
+import android.os.Build
+import android.os.ParcelUuid
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
+/** Connects to the ESP32 gauge (BLE peripheral) and writes RPM values to it. */
+@SuppressLint("MissingPermission")
+class EspLink(private val ctx: Context) {
+    private var gatt: BluetoothGatt? = null
+    private var rpmChar: BluetoothGattCharacteristic? = null
+    private var servicesLatch = CountDownLatch(1)
+
+    @Volatile var connected = false
+        private set
+    @Volatile private var servicesOk = false
+
+    private val callback = object : BluetoothGattCallback() {
+        override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
+            if (newState == BluetoothProfile.STATE_CONNECTED) {
+                g.discoverServices()
+            } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                connected = false
+                servicesLatch.countDown()
+            }
+        }
+
+        override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
+            servicesOk = status == BluetoothGatt.GATT_SUCCESS
+            servicesLatch.countDown()
+        }
+    }
+
+    /** Scans for the gauge by service UUID and connects. Blocking. */
+    fun connect(scanTimeoutMs: Long): Boolean {
+        close()
+        val manager = ctx.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
+        val scanner = manager.adapter?.bluetoothLeScanner ?: return false
+
+        val found = CountDownLatch(1)
+        var device: BluetoothDevice? = null
+        val scanCb = object : ScanCallback() {
+            override fun onScanResult(callbackType: Int, result: ScanResult) {
+                if (device == null) {
+                    device = result.device
+                    found.countDown()
+                }
+            }
+        }
+        val filter = ScanFilter.Builder().setServiceUuid(ParcelUuid(Uuids.RPM_SERVICE)).build()
+        val settings = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build()
+        scanner.startScan(listOf(filter), settings, scanCb)
+        val ok = found.await(scanTimeoutMs, TimeUnit.MILLISECONDS)
+        scanner.stopScan(scanCb)
+        val dev = device
+        if (!ok || dev == null) return false
+
+        servicesLatch = CountDownLatch(1)
+        servicesOk = false
+        val g = dev.connectGatt(ctx, false, callback, BluetoothDevice.TRANSPORT_LE)
+        gatt = g
+        if (!servicesLatch.await(10, TimeUnit.SECONDS) || !servicesOk) {
+            close()
+            return false
+        }
+        val ch = g.getService(Uuids.RPM_SERVICE)?.getCharacteristic(Uuids.RPM_CHAR)
+        if (ch == null) {
+            close()
+            return false
+        }
+        rpmChar = ch
+        connected = true
+        return true
+    }
+
+    /** Sends RPM as uint16 little-endian (write without response). */
+    fun send(rpm: Int): Boolean {
+        val g = gatt ?: return false
+        val ch = rpmChar ?: return false
+        if (!connected) return false
+        val v = rpm.coerceIn(0, 65535)
+        val bytes = byteArrayOf((v and 0xFF).toByte(), ((v shr 8) and 0xFF).toByte())
+        val type = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+        return if (Build.VERSION.SDK_INT >= 33) {
+            g.writeCharacteristic(ch, bytes, type) == BluetoothStatusCodes.SUCCESS
+        } else {
+            @Suppress("DEPRECATION")
+            run {
+                ch.writeType = type
+                ch.value = bytes
+                g.writeCharacteristic(ch)
+            }
+        }
+    }
+
+    fun close() {
+        connected = false
+        try { gatt?.disconnect() } catch (_: Exception) {}
+        try { gatt?.close() } catch (_: Exception) {}
+        gatt = null
+        rpmChar = null
+    }
+}

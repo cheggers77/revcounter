@@ -1,0 +1,16 @@
+#pragma once
+
+// ---- Gauge tuning (check these against your bike's manual) ----
+#define MAX_RPM      8000   // end of the scale
+#define SHIFT_RPM    6500   // arc turns amber, ring turns amber
+#define REDLINE_RPM  7500   // arc turns red, ring flashes red
+
+#define BRIGHTNESS   255    // 0..255, AMOLED brightness
+#define FRAME_MS     33     // ~30 fps
+#define DATA_TIMEOUT_MS 1500  // no RPM update for this long => "NO DATA"
+
+// ---- BLE ----
+#define BLE_DEVICE_NAME "RevCounter"
+// Must match android/.../Uuids.kt
+#define RPM_SERVICE_UUID "7d6c0001-5a3b-4f1e-9c2d-1b8e4a6f0001"
+#define RPM_CHAR_UUID    "7d6c0002-5a3b-4f1e-9c2d-1b8e4a6f0001"

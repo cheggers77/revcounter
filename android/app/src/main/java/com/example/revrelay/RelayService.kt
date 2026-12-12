@@ -1,0 +1,221 @@
+package com.example.revrelay
+
+import android.annotation.SuppressLint
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.Service
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothManager
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.IBinder
+import kotlin.math.PI
+import kotlin.math.sin
+
+/** Status shared with the UI. Plain fields, polled by MainActivity. */
+object RelayState {
+    @Volatile var obd = "Idle"
+    @Volatile var esp = "Idle"
+    @Volatile var rpm = -1
+    @Volatile var running = false
+}
+
+/**
+ * Foreground service: ELM327 adapter -> RPM -> ESP32 gauge over BLE.
+ * Runs two threads: one reads RPM from the bike, one forwards the latest value to the gauge.
+ */
+@SuppressLint("MissingPermission")
+class RelayService : Service() {
+
+    companion object {
+        const val ACTION_START = "com.example.revrelay.START"
+        const val ACTION_STOP = "com.example.revrelay.STOP"
+        const val EXTRA_ADDR = "addr"
+        const val EXTRA_MODE = "mode"   // "auto" | "spp" | "ble"
+        const val EXTRA_DEMO = "demo"
+        private const val CHANNEL = "relay"
+        private const val NOTIF_ID = 1
+        private const val STALE_MS = 2000L
+    }
+
+    @Volatile private var run = false
+    @Volatile private var latestRpm = 0
+    @Volatile private var latestAt = 0L
+    private var obdThread: Thread? = null
+    private var espThread: Thread? = null
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        if (run) return START_NOT_STICKY
+
+        startInForeground()
+        val addr = intent?.getStringExtra(EXTRA_ADDR)
+        val mode = intent?.getStringExtra(EXTRA_MODE) ?: "auto"
+        val demo = intent?.getBooleanExtra(EXTRA_DEMO, false) ?: false
+
+        run = true
+        RelayState.running = true
+        RelayState.rpm = -1
+
+        obdThread = Thread({ if (demo) demoLoop() else obdLoop(addr, mode) }, "obd").also {
+            it.isDaemon = true
+            it.start()
+        }
+        espThread = Thread({ espLoop() }, "esp").also {
+            it.isDaemon = true
+            it.start()
+        }
+        return START_NOT_STICKY
+    }
+
+    override fun onDestroy() {
+        run = false
+        RelayState.running = false
+        RelayState.obd = "Stopped"
+        RelayState.esp = "Stopped"
+        obdThread?.interrupt()
+        espThread?.interrupt()
+        super.onDestroy()
+    }
+
+    private fun startInForeground() {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.createNotificationChannel(
+            NotificationChannel(CHANNEL, "Rev relay", NotificationManager.IMPORTANCE_LOW)
+        )
+        val n: Notification = Notification.Builder(this, CHANNEL)
+            .setContentTitle("Rev Relay running")
+            .setContentText("Sending RPM to the gauge")
+            .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
+            .setOngoing(true)
+            .build()
+        if (Build.VERSION.SDK_INT >= 29) {
+            startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+        } else {
+            startForeground(NOTIF_ID, n)
+        }
+    }
+
+    private fun publish(rpm: Int) {
+        latestRpm = rpm
+        latestAt = System.currentTimeMillis()
+        RelayState.rpm = rpm
+    }
+
+    private fun sleepQuiet(ms: Long) {
+        try { Thread.sleep(ms) } catch (_: InterruptedException) {}
+    }
+
+    // ---- Bike side -------------------------------------------------------------------
+
+    private fun obdLoop(addr: String?, mode: String) {
+        val manager = getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
+        val device = try {
+            manager.adapter?.getRemoteDevice(addr)
+        } catch (e: Exception) {
+            null
+        }
+        if (device == null) {
+            RelayState.obd = "No adapter selected"
+            return
+        }
+
+        while (run) {
+            var transport: ObdTransport? = null
+            for (make in transportsFor(device, mode)) {
+                if (!run) return
+                RelayState.obd = "Connecting..."
+                val t = make()
+                if (t.open(device)) {
+                    transport = t
+                    break
+                }
+                t.close()
+            }
+            if (transport == null) {
+                RelayState.obd = "Cannot connect, retrying"
+                sleepQuiet(3000)
+                continue
+            }
+
+            val elm = ElmRpmReader(transport)
+            if (!elm.init()) {
+                RelayState.obd = "Adapter init failed, retrying"
+                transport.close()
+                sleepQuiet(2000)
+                continue
+            }
+
+            RelayState.obd = "Connected, reading RPM"
+            var fails = 0
+            while (run && fails < 10) {
+                val rpm = elm.readRpm()
+                if (rpm != null) {
+                    fails = 0
+                    publish(rpm)
+                } else {
+                    fails++
+                    sleepQuiet(100)
+                }
+            }
+            transport.close()
+            if (run) RelayState.obd = "Lost bike data, reconnecting"
+        }
+    }
+
+    private fun transportsFor(device: BluetoothDevice, mode: String): List<() -> ObdTransport> {
+        val spp: () -> ObdTransport = { SppTransport() }
+        val ble: () -> ObdTransport = { BleObdTransport(applicationContext) }
+        return when (mode) {
+            "spp" -> listOf(spp)
+            "ble" -> listOf(ble)
+            else -> when (device.type) {
+                BluetoothDevice.DEVICE_TYPE_LE -> listOf(ble)
+                BluetoothDevice.DEVICE_TYPE_CLASSIC -> listOf(spp)
+                else -> listOf(spp, ble)
+            }
+        }
+    }
+
+    /** Fake RPM for bench testing the phone -> gauge link without the bike. */
+    private fun demoLoop() {
+        RelayState.obd = "Demo mode (fake RPM)"
+        val start = System.currentTimeMillis()
+        while (run) {
+            val t = (System.currentTimeMillis() - start) / 1000.0
+            publish((4000 + 3800 * sin(2 * PI * t / 12.0 - PI / 2)).toInt())
+            sleepQuiet(100)
+        }
+    }
+
+    // ---- Gauge side ------------------------------------------------------------------
+
+    private fun espLoop() {
+        val link = EspLink(applicationContext)
+        while (run) {
+            if (!link.connected) {
+                RelayState.esp = "Searching for gauge..."
+                if (!link.connect(8000)) {
+                    sleepQuiet(1000)
+                    continue
+                }
+                RelayState.esp = "Connected to gauge"
+            }
+            val fresh = System.currentTimeMillis() - latestAt < STALE_MS
+            if (fresh && !link.send(latestRpm)) {
+                link.close()
+                RelayState.esp = "Gauge connection lost"
+            }
+            sleepQuiet(100)
+        }
+        link.close()
+    }
+}
