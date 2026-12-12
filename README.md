@@ -10,10 +10,9 @@ Target board: Waveshare ESP32-S3-Touch-AMOLED-1.75 (466x466 round, CO5300 over Q
 
 ## Status
 
-Everything here was written without being compiled or run. The build tools (PlatformIO,
-Android SDK) are not available in the environment where the code was created. Expect to fix a
-few build errors on first compile, and treat the display setup as unverified until it runs on
-real hardware.
+The firmware and the Android app both compile, but neither has been run on real hardware yet.
+Treat the display setup (CO5300 over QSPI), the RTC code and the OBD adapter handling as
+unverified until they have been tested on the board, the phone and the bike.
 
 ## Layout
 
@@ -27,7 +26,7 @@ real hardware.
 | Device name | `RevCounter` |
 | Service UUID | `7d6c0001-5a3b-4f1e-9c2d-1b8e4a6f0001` |
 | RPM characteristic | `7d6c0002-5a3b-4f1e-9c2d-1b8e4a6f0001` (write / write without response) |
-| Payload | 8 bytes, little-endian: `uint16` RPM (`0xFFFF` = no bike data, time only), `uint16` speed in km/h (`0xFFFF` = unknown), `uint32` phone local time in seconds since 1970 (timezone and summer time applied). 2- and 4-byte payloads are also accepted |
+| Payload | Little-endian: `uint16` RPM (`0xFFFF` = no bike data, time only), `uint16` speed in km/h (`0xFFFF` = unknown), `uint32` phone local time in seconds since 1970 (timezone and summer time applied). Optionally followed by an alert: 1 type byte (`W` WhatsApp message, `C` phone call, `V` WhatsApp call, `X` clear call) and up to 11 ASCII name bytes. Max 20 bytes. 2- and 4-byte payloads are also accepted |
 
 The same UUIDs live in `firmware/src/config.h` and `android/.../Uuids.kt`.
 
@@ -76,12 +75,20 @@ type is unknown, it tries SPP then BLE. BLE adapters are discovered generically 
 service with a notify and a write characteristic), which works for common FFF0/FFE0/18F0
 layouts but is untested against your exact adapter.
 
-## WhatsApp alerts
+## Alerts: WhatsApp messages and incoming calls
 
-When a WhatsApp (or WhatsApp Business) message arrives, the gauge shows "WHATSAPP" and the
-sender's name for 5 seconds, with a green ring at the edge (the shift/redline ring takes
-priority). For group messages the name is the member who sent it. Only the name is used:
-message text is never read or sent to the gauge.
+Names only. Message text is never read or sent to the gauge.
+
+- **WhatsApp message** (WhatsApp or WhatsApp Business): "WHATSAPP" and the sender's name for
+  5 seconds, with a steady green ring. For group messages the name is the member who sent it.
+- **Incoming phone call:** "INCOMING CALL" and the caller (contact name, or the number if
+  unknown), with a blinking blue ring.
+- **Incoming WhatsApp call:** "WHATSAPP CALL" and the caller, with a blinking green ring.
+- A call pop-up stays while it rings and clears when the call is answered or ends (or after
+  20 seconds at most). The shift/redline ring takes priority over alert rings.
+
+Calls are detected from Android's call-category notifications, so no phone or call-log
+permission is needed and any dialer app works. Each type has its own toggle in the app.
 
 Setup on the phone:
 
@@ -89,11 +96,13 @@ Setup on the phone:
 2. On Android 13+, an app installed from an APK file may show "Restricted setting" and refuse.
    Go to Settings > Apps > Rev Relay, open the three-dot menu, choose
    "Allow restricted settings", then try step 1 again.
-3. Start the relay and tap "Send test alert to gauge" to check it end to end.
+3. Start the relay and use "Send test message alert" / "Send test call" to check end to end.
 
-Limits: names are reduced to plain ASCII and 12 characters (the gauge's built-in font has no
-emoji or accented letters). Muted chats produce no notification, so no alert. The BLE link is
-not encrypted, so the name could be read by a nearby BLE sniffer.
+Limits: names are reduced to plain ASCII and 11 characters (the gauge's built-in font has no
+emoji or accented letters). Long unknown numbers show their last 11 digits. Muted chats produce
+no notification, so no alert. How the caller name is laid out varies by dialer app, so check
+it once on your phone. The BLE link is not encrypted, so the name could be read by a nearby
+BLE sniffer.
 
 ## Test in stages
 

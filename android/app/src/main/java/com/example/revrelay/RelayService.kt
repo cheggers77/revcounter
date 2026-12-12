@@ -242,7 +242,12 @@ class RelayService : Service() {
             val alert = AlertBus.take()
             val ok = when {
                 alert != null -> {
-                    RelayState.lastAlert = alert
+                    RelayState.lastAlert = when (alert.type) {
+                        Alert.CALL -> "Call: ${alert.text}"
+                        Alert.WA_CALL -> "WhatsApp call: ${alert.text}"
+                        Alert.CLEAR -> "Call ended / answered"
+                        else -> "WhatsApp: ${alert.text}"
+                    }
                     if (fresh) link.send(latestRpm, speed, alert) else link.send(-1, -1, alert)
                 }
                 fresh -> link.send(latestRpm, speed)

@@ -36,9 +36,9 @@
             android:exported="false"
             android:foregroundServiceType="connectedDevice" />
 
-        <!-- Reads WhatsApp notifications to show the sender on the gauge. -->
+        <!-- Reads WhatsApp message and incoming call notifications to show names on the gauge. -->
         <service
-            android:name=".WhatsAppListener"
+            android:name=".AlertListener"
             android:exported="true"
             android:label="Rev Relay message alerts"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">

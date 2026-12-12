@@ -93,11 +93,25 @@ void loop() {
   char clockBuf[8];
   const char *clockText = Clock::format(clockBuf, sizeof(clockBuf)) ? clockBuf : nullptr;
 
-  // Message alert (WhatsApp sender), shown for ALERT_SHOW_MS.
+  // Alerts: a WhatsApp message shows for ALERT_SHOW_MS; a call shows until the phone
+  // clears it (answered / ended) or ALERT_CALL_MS passes, whichever is first.
   static char alertBuf[ALERT_MAX_LEN + 1];
+  static char alertType = 0;
   static uint32_t alertUntil = 0;
-  if (RpmLink::takeAlert(alertBuf, sizeof(alertBuf))) alertUntil = now + ALERT_SHOW_MS;
+  char newType;
+  char newText[ALERT_MAX_LEN + 1];
+  if (RpmLink::takeAlert(newType, newText, sizeof(newText))) {
+    if (newType == ALERT_CLEAR) {
+      // Only a call is cleared early; a message pop-up runs its 5 s.
+      if (alertType == ALERT_CALL || alertType == ALERT_WA_CALL) alertUntil = now;
+    } else {
+      memcpy(alertBuf, newText, sizeof(alertBuf));
+      alertType = newType;
+      const bool isCall = newType == ALERT_CALL || newType == ALERT_WA_CALL;
+      alertUntil = now + (isCall ? ALERT_CALL_MS : ALERT_SHOW_MS);
+    }
+  }
   const char *alertText = ((int32_t)(alertUntil - now) > 0) ? alertBuf : nullptr;
 
-  gaugeDraw(shownRpm, shownMph, screen, state, now, clockText, alertText);
+  gaugeDraw(shownRpm, shownMph, screen, state, now, clockText, alertType, alertText);
 }

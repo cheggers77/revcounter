@@ -9,6 +9,7 @@
 #define FRAME_MS     33     // ~30 fps
 #define DATA_TIMEOUT_MS 1500  // no RPM update for this long => "NO DATA"
 #define ALERT_SHOW_MS   5000  // how long a WhatsApp sender pop-up stays on screen
+#define ALERT_CALL_MS  20000  // max time a caller pop-up stays (cleared early when answered/ended)
 
 // ---- BLE ----
 #define BLE_DEVICE_NAME "RevCounter"

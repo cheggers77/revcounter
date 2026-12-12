@@ -19,8 +19,15 @@ import java.util.TimeZone
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
-/** Max alert characters; 8 header bytes + 12 = the default 20-byte BLE write. */
-const val ALERT_MAX_LEN = 12
+/** Max alert name characters; 8 header bytes + 1 type byte + 11 = the default 20-byte BLE write. */
+const val ALERT_MAX_LEN = 11
+
+/** Alert part of the payload: type byte, then the ASCII name. Empty if no alert. */
+private fun alertBytes(a: Alert?): ByteArray {
+    if (a == null) return ByteArray(0)
+    val name = a.text.toByteArray(Charsets.US_ASCII).take(ALERT_MAX_LEN).toByteArray()
+    return byteArrayOf(a.type.code.toByte()) + name
+}
 
 /** Connects to the ESP32 gauge (BLE peripheral) and writes RPM values to it. */
 @SuppressLint("MissingPermission")
@@ -97,7 +104,7 @@ class EspLink(private val ctx: Context) {
      *  - speed in km/h as uint16. 0xFFFF means "unknown".
      *  - phone local time as uint32 seconds since 1970 (UTC offset and DST applied).
      */
-    fun send(rpm: Int, speedKmh: Int, alert: String? = null): Boolean {
+    fun send(rpm: Int, speedKmh: Int, alert: Alert? = null): Boolean {
         val g = gatt ?: return false
         val ch = rpmChar ?: return false
         if (!connected) return false
@@ -110,7 +117,7 @@ class EspLink(private val ctx: Context) {
             (s and 0xFF).toByte(), ((s shr 8) and 0xFF).toByte(),
             (local and 0xFF).toByte(), ((local shr 8) and 0xFF).toByte(),
             ((local shr 16) and 0xFF).toByte(), ((local ushr 24) and 0xFF).toByte()
-        ) + (alert?.toByteArray(Charsets.US_ASCII)?.take(ALERT_MAX_LEN)?.toByteArray() ?: ByteArray(0))
+        ) + alertBytes(alert)
         val type = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
         return if (Build.VERSION.SDK_INT >= 33) {
             g.writeCharacteristic(ch, bytes, type) == BluetoothStatusCodes.SUCCESS

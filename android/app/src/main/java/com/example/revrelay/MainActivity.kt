@@ -107,15 +107,20 @@ class MainActivity : Activity() {
             }
         })
 
-        // ---- WhatsApp alerts (sender name only) ----
+        // ---- Alerts (names only) ----
         add(TextView(this).apply {
-            text = "\nWhatsApp alerts (sender name only)"
+            text = "\nAlerts on the gauge (names only)"
             textSize = 16f
         })
         add(CheckBox(this).apply {
-            text = "Show WhatsApp sender on gauge"
+            text = "WhatsApp messages: show sender"
             isChecked = AlertPrefs.whatsAppEnabled(this@MainActivity)
             setOnCheckedChangeListener { _, on -> AlertPrefs.setWhatsAppEnabled(this@MainActivity, on) }
+        })
+        add(CheckBox(this).apply {
+            text = "Incoming calls (phone and WhatsApp): show caller"
+            isChecked = AlertPrefs.callsEnabled(this@MainActivity)
+            setOnCheckedChangeListener { _, on -> AlertPrefs.setCallsEnabled(this@MainActivity, on) }
         })
         add(Button(this).apply {
             text = "Grant notification access"
@@ -124,8 +129,15 @@ class MainActivity : Activity() {
             }
         })
         add(Button(this).apply {
-            text = "Send test alert to gauge"
-            setOnClickListener { AlertBus.post("Test") }
+            text = "Send test message alert"
+            setOnClickListener { AlertBus.post(Alert(Alert.MESSAGE, "Test")) }
+        })
+        add(Button(this).apply {
+            text = "Send test call (clears after 8 s)"
+            setOnClickListener {
+                AlertBus.post(Alert(Alert.CALL, "Test caller"))
+                handler.postDelayed({ AlertBus.post(Alert(Alert.CLEAR, "")) }, 8000)
+            }
         })
 
         status = TextView(this).apply { textSize = 16f; setPadding(0, pad, 0, 0) }

@@ -18,6 +18,7 @@ volatile uint32_t g_timeSeq = 0;
 // Alert text (e.g. WhatsApp sender). Written by the BLE task, read by loop().
 portMUX_TYPE g_alertMux = portMUX_INITIALIZER_UNLOCKED;
 char g_alert[ALERT_MAX_LEN + 1] = {0};
+char g_alertType = 0;
 uint32_t g_alertSeq = 0;
 
 class ServerCb : public BLEServerCallbacks {
@@ -41,17 +42,21 @@ class RpmCb : public BLECharacteristicCallbacks {
       g_timeSeq = g_timeSeq + 1;  // published last, so main loop sees epoch/rxMs first
     }
     if (v.length() > 8) {
-      // Bytes 8.. are an alert name. Keep printable ASCII only (the built-in font).
+      // Byte 8 = alert type, bytes 9.. = name. Keep printable ASCII only (built-in font).
+      const char type = (char)v[8];
       char tmp[ALERT_MAX_LEN + 1];
       size_t n = 0;
-      for (size_t i = 8; i < v.length() && n < ALERT_MAX_LEN; i++) {
+      for (size_t i = 9; i < v.length() && n < ALERT_MAX_LEN; i++) {
         char ch = (char)v[i];
         if (ch >= 0x20 && ch <= 0x7E) tmp[n++] = ch;
       }
       tmp[n] = 0;
-      if (n > 0) {
+      const bool known = type == ALERT_MESSAGE || type == ALERT_CALL ||
+                         type == ALERT_WA_CALL || type == ALERT_CLEAR;
+      if (known && (n > 0 || type == ALERT_CLEAR)) {
         portENTER_CRITICAL(&g_alertMux);
         memcpy(g_alert, tmp, n + 1);
+        g_alertType = type;
         g_alertSeq++;
         portEXIT_CRITICAL(&g_alertMux);
       }
@@ -97,12 +102,13 @@ uint16_t rpm() { return g_rpm; }
 int speedKmh() { return g_speedKmh; }
 uint32_t lastUpdateMs() { return g_lastMs; }
 
-bool takeAlert(char *buf, size_t n) {
+bool takeAlert(char &type, char *buf, size_t n) {
   static uint32_t seen = 0;
   bool fresh = false;
   portENTER_CRITICAL(&g_alertMux);
   if (g_alertSeq != seen) {
     seen = g_alertSeq;
+    type = g_alertType;
     strncpy(buf, g_alert, n - 1);
     buf[n - 1] = 0;
     fresh = true;

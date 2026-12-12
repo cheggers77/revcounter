@@ -5,6 +5,7 @@
 
 #include "config.h"
 #include "pin_config.h"
+#include "rpm_link.h"  // ALERT_* types
 
 namespace {
 
@@ -34,6 +35,15 @@ constexpr uint16_t C_RED = rgb(255, 40, 30);
 constexpr uint16_t C_IDLE = rgb(110, 110, 120);
 constexpr uint16_t C_TICK = rgb(150, 150, 160);
 constexpr uint16_t C_ALERT = rgb(37, 211, 102);  // WhatsApp green
+constexpr uint16_t C_CALL = rgb(0, 160, 255);    // phone call blue
+
+const char *alertTitle(char type) {
+  switch (type) {
+    case ALERT_CALL: return "INCOMING CALL";
+    case ALERT_WA_CALL: return "WHATSAPP CALL";
+    default: return "WHATSAPP";
+  }
+}
 
 void polar(float deg, float r, int16_t &x, int16_t &y) {
   float a = deg * DEG_TO_RAD;
@@ -147,7 +157,8 @@ bool gaugeBegin() {
 }
 
 void gaugeDraw(float rpm, float speedMph, GaugeScreen screen, GaugeState state, uint32_t nowMs,
-               const char *clockText, const char *alertText) {
+               const char *clockText, char alertType, const char *alertText) {
+  const uint16_t alertCol = (alertType == ALERT_CALL) ? C_CALL : C_ALERT;
   const bool live = (state == GaugeState::Live || state == GaugeState::Demo);
   if (!live) rpm = 0;
   if (rpm < 0) rpm = 0;
@@ -159,8 +170,12 @@ void gaugeDraw(float rpm, float speedMph, GaugeScreen screen, GaugeState state, 
   if (live && rpm >= SHIFT_RPM) {
     drawShiftRing(rpm, live, nowMs);
   } else if (alertText != nullptr) {
-    cv->fillCircle(CX, CY, CX - 1, C_ALERT);
-    cv->fillCircle(CX, CY, CX - 9, C_BLACK);
+    // Calls blink (2 Hz) to stand out from a message; messages are steady.
+    const bool isCall = alertType == ALERT_CALL || alertType == ALERT_WA_CALL;
+    if (!isCall || ((nowMs / 250) % 2) == 0) {
+      cv->fillCircle(CX, CY, CX - 1, alertCol);
+      cv->fillCircle(CX, CY, CX - 9, C_BLACK);
+    }
   }
 
   char num[8];
@@ -211,9 +226,9 @@ void gaugeDraw(float rpm, float speedMph, GaugeScreen screen, GaugeState state, 
     const int bw = 330, bh = 120;
     const int bx = CX - bw / 2, by = CY - bh / 2 + 5;
     cv->fillRoundRect(bx, by, bw, bh, 18, C_BLACK);
-    cv->drawRoundRect(bx, by, bw, bh, 18, C_ALERT);
-    cv->drawRoundRect(bx + 1, by + 1, bw - 2, bh - 2, 17, C_ALERT);
-    centerText("WHATSAPP", CX, by + 30, 2, C_ALERT);
+    cv->drawRoundRect(bx, by, bw, bh, 18, alertCol);
+    cv->drawRoundRect(bx + 1, by + 1, bw - 2, bh - 2, 17, alertCol);
+    centerText(alertTitle(alertType), CX, by + 30, 2, alertCol);
     centerText(alertText, CX, by + 78, 4, C_NORMAL);
   }
 

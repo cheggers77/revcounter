@@ -1,0 +1,175 @@
+package com.example.revrelay
+
+import android.app.Notification
+import android.app.Person
+import android.content.ComponentName
+import android.content.Context
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import android.service.notification.NotificationListenerService
+import android.service.notification.StatusBarNotification
+import java.text.Normalizer
+
+/** An alert for the gauge. Types match firmware/src/rpm_link.h. */
+data class Alert(val type: Char, val text: String) {
+    companion object {
+        const val MESSAGE = 'W'   // WhatsApp message
+        const val CALL = 'C'      // phone call
+        const val WA_CALL = 'V'   // WhatsApp call
+        const val CLEAR = 'X'     // call answered / ended
+    }
+}
+
+/** Hands alerts from the notification listener to the relay service (same process). */
+object AlertBus {
+    private val queue = ArrayDeque<Alert>()
+
+    @Synchronized fun post(a: Alert) {
+        if (queue.size >= 8) queue.removeFirst()
+        queue.addLast(a)
+    }
+
+    @Synchronized fun take(): Alert? = queue.removeFirstOrNull()
+}
+
+object AlertPrefs {
+    private const val FILE = "revrelay"
+    private const val KEY_WHATSAPP = "whatsapp_alerts"
+    private const val KEY_CALLS = "call_alerts"
+
+    private fun prefs(ctx: Context) = ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+
+    fun whatsAppEnabled(ctx: Context) = prefs(ctx).getBoolean(KEY_WHATSAPP, true)
+    fun setWhatsAppEnabled(ctx: Context, on: Boolean) = prefs(ctx).edit().putBoolean(KEY_WHATSAPP, on).apply()
+
+    fun callsEnabled(ctx: Context) = prefs(ctx).getBoolean(KEY_CALLS, true)
+    fun setCallsEnabled(ctx: Context, on: Boolean) = prefs(ctx).edit().putBoolean(KEY_CALLS, on).apply()
+
+    /** True if the user has granted this app notification access. */
+    fun hasNotificationAccess(ctx: Context): Boolean {
+        val enabled = Settings.Secure.getString(ctx.contentResolver, "enabled_notification_listeners")
+            ?: return false
+        val me = ComponentName(ctx, AlertListener::class.java)
+        return enabled.split(":").any { ComponentName.unflattenFromString(it) == me }
+    }
+}
+
+/**
+ * Forwards names only to the gauge:
+ *  - the sender of new WhatsApp messages (message text is never read or sent);
+ *  - the caller for incoming phone and WhatsApp calls, cleared when answered or ended.
+ */
+class AlertListener : NotificationListenerService() {
+
+    companion object {
+        private const val WHATSAPP = "com.whatsapp"
+        private val WHATSAPP_PACKAGES = setOf(WHATSAPP, "com.whatsapp.w4b")
+        private const val MAX_AGE_MS = 60_000L
+        private const val NAME_LEN = 11  // must match ALERT_MAX_LEN in firmware
+        private val COUNT_SUFFIX = Regex("""\s*\(\d+\s+\w+\)\s*$""")   // "Dave (2 messages)"
+        private val CALL_WORDS = Regex("""(?i)\b(incoming|calling|call|ringing)\b""")
+        private val PHONE_NUMBER = Regex("""^[+\d][\d\s().-]{5,}$""")
+
+        /** Reduces a name to what the gauge's built-in font can show: printable ASCII, 11 chars. */
+        fun cleanName(raw: String): String {
+            val trimmed = raw.trim()
+            if (PHONE_NUMBER.matches(trimmed)) {
+                // Unknown caller: keep the digits; if too long, keep the end of the number.
+                val compact = trimmed.filter { it.isDigit() || it == '+' }
+                return if (compact.length <= NAME_LEN) compact else compact.takeLast(NAME_LEN)
+            }
+            val noAccents = Normalizer.normalize(trimmed, Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "")
+            val ascii = noAccents.filter { it in ' '..'~' }.replace(Regex("\\s+"), " ").trim()
+            return ascii.take(NAME_LEN).trim().ifEmpty { "Unknown" }
+        }
+    }
+
+    // Last seen post time per message notification, to ignore re-posts of the same message.
+    private val lastSeen = HashMap<String, Long>()
+
+    // Call notifications currently shown on the gauge.
+    private val ringing = HashSet<String>()
+
+    override fun onNotificationPosted(sbn: StatusBarNotification) {
+        val n = sbn.notification ?: return
+        if ((n.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
+
+        if (n.category == Notification.CATEGORY_CALL) {
+            handleCall(sbn, n)
+        } else if (sbn.packageName in WHATSAPP_PACKAGES) {
+            handleMessage(sbn, n)
+        }
+    }
+
+    override fun onNotificationRemoved(sbn: StatusBarNotification) {
+        if (ringing.remove(sbn.key)) AlertBus.post(Alert(Alert.CLEAR, ""))
+    }
+
+    // ---- calls ------------------------------------------------------------------------
+
+    private fun handleCall(sbn: StatusBarNotification, n: Notification) {
+        if (!isIncoming(n)) {
+            // Same notification updated to "ongoing" = answered.
+            if (ringing.remove(sbn.key)) AlertBus.post(Alert(Alert.CLEAR, ""))
+            return
+        }
+        if (!AlertPrefs.callsEnabled(this)) return
+        if (!ringing.add(sbn.key)) return  // already showing this call
+
+        val name = callerName(n.extras) ?: "Unknown"
+        val type = if (sbn.packageName in WHATSAPP_PACKAGES) Alert.WA_CALL else Alert.CALL
+        AlertBus.post(Alert(type, cleanName(name)))
+    }
+
+    /** True while the call is ringing (not yet answered). */
+    private fun isIncoming(n: Notification): Boolean {
+        if (Build.VERSION.SDK_INT >= 31) {
+            val t = n.extras?.getInt(Notification.EXTRA_CALL_TYPE, 0) ?: 0
+            if (t != 0) return t == Notification.CallStyle.CALL_TYPE_INCOMING
+        }
+        // Older dialers: a ringing call uses a full-screen intent; an active call does not.
+        return n.fullScreenIntent != null
+    }
+
+    /** The caller as shown by the dialer: contact name, or the number if unknown. */
+    private fun callerName(extras: Bundle?): String? {
+        if (extras == null) return null
+        if (Build.VERSION.SDK_INT >= 31) {
+            val person = extras.getParcelable(Notification.EXTRA_CALL_PERSON, Person::class.java)
+            person?.name?.toString()?.takeIf { it.isNotBlank() }?.let { return it }
+        }
+        // Some dialers put "Incoming call" in the title and the name in the text.
+        val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim()
+        val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim()
+        return listOfNotNull(title, text).firstOrNull { it.isNotBlank() && !CALL_WORDS.containsMatchIn(it) }
+            ?: title?.takeIf { it.isNotBlank() }
+    }
+
+    // ---- WhatsApp messages ------------------------------------------------------------
+
+    private fun handleMessage(sbn: StatusBarNotification, n: Notification) {
+        if (!AlertPrefs.whatsAppEnabled(this)) return
+        if ((n.flags and Notification.FLAG_ONGOING_EVENT) != 0) return  // backups, etc.
+
+        val stamp = n.`when`
+        if (lastSeen[sbn.key] == stamp) return
+        lastSeen[sbn.key] = stamp
+        if (lastSeen.size > 200) lastSeen.clear()
+        if (System.currentTimeMillis() - stamp > MAX_AGE_MS) return
+
+        val name = latestSender(n.extras) ?: return
+        AlertBus.post(Alert(Alert.MESSAGE, cleanName(COUNT_SUFFIX.replace(name, ""))))
+    }
+
+    /** The person who sent the newest message; for groups that is the member, not the group. */
+    private fun latestSender(extras: Bundle?): String? {
+        if (extras == null) return null
+        @Suppress("DEPRECATION")
+        val messages = extras.getParcelableArray(Notification.EXTRA_MESSAGES)
+        val last = messages?.lastOrNull() as? Bundle
+        val sender = last?.getCharSequence("sender")?.toString()
+        if (!sender.isNullOrBlank()) return sender
+        return extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.takeIf { it.isNotBlank() }
+    }
+}
