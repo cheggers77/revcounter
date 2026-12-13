@@ -9,6 +9,7 @@
 #include "fonts/FreeSerifBold12pt7b.h"
 #include "fonts/FreeSerifBold18pt7b.h"
 #include "fonts/FreeSerifItalic9pt7b.h"
+#include "icons/weather_icons.h"
 #include "pin_config.h"
 #include "rpm_link.h"  // ALERT_* types
 
@@ -387,84 +388,16 @@ void drawNavPopup(const NavInfo &n) {
 
 // ---- weather screen -----------------------------------------------------------------
 
-constexpr uint16_t C_SUN = rgb(255, 200, 40);
-constexpr uint16_t C_CLOUD = rgb(200, 205, 215);
-constexpr uint16_t C_CLOUD_DARK = rgb(120, 125, 135);
 constexpr uint16_t C_RAIN = rgb(70, 150, 255);
 constexpr uint16_t C_ICE = rgb(120, 220, 255);
 constexpr uint16_t C_GOOD = rgb(110, 200, 120);
 
-void drawSun(int cx, int cy, int r, bool rays) {
-  cv->fillCircle(cx, cy, r, C_SUN);
-  if (!rays) return;
-  for (int i = 0; i < 8; i++) {
-    const float a = i * 45 * DEG_TO_RAD;
-    thickLine(cx + cosf(a) * (r + 8), cy + sinf(a) * (r + 8), cx + cosf(a) * (r + 20),
-              cy + sinf(a) * (r + 20), 5, C_SUN);
-  }
-}
-
-void drawMoon(int cx, int cy, int r) {
-  cv->fillCircle(cx, cy, r, C_CLOUD);
-  cv->fillCircle(cx + r / 2, cy - r / 3, r, C_BLACK);  // bite out of it = crescent
-}
-
-// A cloud about 2w wide, centred on (cx, cy): three puffs on a rounded base.
-void drawCloud(int cx, int cy, int w, uint16_t col) {
-  cv->fillCircle(cx - w / 2, cy + w / 6, w / 3, col);
-  cv->fillCircle(cx, cy - w / 6, w / 2, col);
-  cv->fillCircle(cx + w / 2, cy + w / 8, w * 2 / 5, col);
-  cv->fillRoundRect(cx - w * 5 / 6, cy, w * 5 / 3, w / 2, w / 4, col);
-}
-
-void drawWeatherIcon(WeatherIcon icon, bool isDay, int cx, int cy) {
-  const int w = 60;  // cloud half-width
-  switch (icon) {
-    case WeatherIcon::Clear:
-      if (isDay) drawSun(cx, cy, 38, true);
-      else drawMoon(cx, cy, 40);
-      break;
-    case WeatherIcon::PartCloud:
-      if (isDay) drawSun(cx + 30, cy - 25, 30, true);
-      else drawMoon(cx + 30, cy - 25, 30);
-      drawCloud(cx - 10, cy + 10, w, C_CLOUD);
-      break;
-    case WeatherIcon::Cloud:
-      drawCloud(cx + 25, cy - 15, w * 2 / 3, C_CLOUD_DARK);
-      drawCloud(cx - 10, cy + 5, w, C_CLOUD);
-      break;
-    case WeatherIcon::Fog:
-      for (int i = 0; i < 4; i++) {
-        const int y = cy - 30 + i * 20, inset = (i % 2) ? 20 : 0;
-        thickLine(cx - 70 + inset, y, cx + 70 - inset, y, 8, C_CLOUD);
-      }
-      break;
-    case WeatherIcon::Drizzle:
-    case WeatherIcon::Rain: {
-      drawCloud(cx, cy - 15, w, C_CLOUD);
-      const int drops = icon == WeatherIcon::Rain ? 5 : 3;
-      for (int i = 0; i < drops; i++) {
-        const int x = cx - 48 + i * (96 / (drops - 1));
-        thickLine(x + 6, cy + 30, x - 6, cy + (icon == WeatherIcon::Rain ? 58 : 46), 5, C_RAIN);
-      }
-      break;
-    }
-    case WeatherIcon::Snow:
-      drawCloud(cx, cy - 15, w, C_CLOUD);
-      for (int i = 0; i < 3; i++) {
-        const int x = cx - 40 + i * 40, y = cy + 48;
-        for (int k = 0; k < 3; k++) {
-          const float a = k * 60 * DEG_TO_RAD;
-          thickLine(x - cosf(a) * 10, y - sinf(a) * 10, x + cosf(a) * 10, y + sinf(a) * 10, 3, C_ICE);
-        }
-      }
-      break;
-    case WeatherIcon::Thunder:
-      drawCloud(cx, cy - 20, w, C_CLOUD_DARK);
-      cv->fillTriangle(cx + 5, cy + 15, cx - 22, cy + 52, cx + 2, cy + 48, C_SUN);
-      cv->fillTriangle(cx + 2, cy + 40, cx + 22, cy + 40, cx - 8, cy + 80, C_SUN);
-      break;
-  }
+// Meteocons icon (pre-blended onto black), centred on (cx, cy).
+void drawWeatherIcon(uint8_t code, bool isDay, int cx, int cy) {
+  // Arduino_GFX takes a non-const pointer here but only reads it; the icons live in flash.
+  uint16_t *bmp = const_cast<uint16_t *>(WEATHER_ICONS[weatherIconId(code, isDay)]);
+  cv->draw16bitRGBBitmap(cx - WEATHER_ICON_SIZE / 2, cy - WEATHER_ICON_SIZE / 2, bmp,
+                         WEATHER_ICON_SIZE, WEATHER_ICON_SIZE);
 }
 
 // Temperature as a big number with a degree ring after it, centred on (cx, cy).
@@ -491,7 +424,7 @@ void drawWeatherScreen(const GaugeFrame &f) {
   const bool ice = w.tempC <= 3;
 
   centerText(weatherName(w.code), CX, CY - 178, 3, ice ? C_ICE : C_TICK);
-  drawWeatherIcon(weatherIcon(w.code), w.isDay, CX, CY - 95);
+  drawWeatherIcon(w.code, w.isDay, CX, CY - 91);  // 150 px: from under the title to above the temperature
   drawTemperature(w.tempC, CX, CY + 20, 9, ice ? C_ICE : C_NORMAL);
 
   char line[40];

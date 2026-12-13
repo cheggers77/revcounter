@@ -104,11 +104,23 @@ The app fetches the forecast for your location every 10 minutes from
 once a minute. Only an approximate location is sent to Open-Meteo: latitude/longitude rounded
 to 2 decimals (about 1 km). The phone needs internet and location.
 
-The screen shows: the condition and a drawn icon (sun / moon, cloud, rain, drizzle, snow, fog,
-thunder), the temperature in C, feels-like and wind/gusts in mph, a rain line ("RAIN IN 25
+The screen shows: the condition and an icon (16 Meteocons icons with day / night versions:
+clear, partly cloudy, overcast, fog, drizzle, rain, sleet, snow, showers, snow showers,
+thunderstorm), the temperature in C, feels-like and wind/gusts in mph, a rain line ("RAIN IN 25
 MIN", "RAINING NOW", "60% RAIN NEXT 3H" or "DRY NEXT 3H"), today's high/low, and "ICE RISK"
 at 3 C or below. If the phone goes away the last forecast stays, with "Updated N min ago"
 after 30 minutes, and is dropped after 2 hours. Turn it off in the app with "Fetch weather".
+
+Weather icons: [Meteocons](https://meteocons.com) by Bas Milius, MIT License (see
+`firmware/src/icons/METEOCONS_LICENSE`). They are converted to 150x150 RGB565 bitmaps,
+pre-blended onto black, in `firmware/src/icons/weather_icons.h` (about 700 KB of flash). To
+regenerate (for example at a different size), get the SVGs from the npm package
+`@bybas/weather-icons` (`design/fill/export`), install [resvg](https://github.com/linebender/resvg)
+and Pillow, then run:
+
+```
+python3 tools/weather_icons.py <path>/design/fill/export firmware/src/icons/weather_icons.h preview.png
+```
 
 ## Navigation (Google Maps)
 
