@@ -30,6 +30,9 @@ interface ObdTransport {
     fun readReply(timeoutMs: Long): String?
 
     fun close()
+
+    /** Why the last open() failed, for the app's status line. Empty if it worked. */
+    val lastError: String
 }
 
 /** Bluetooth Classic (SPP / RFCOMM). The adapter must be paired in Android settings. */
@@ -39,20 +42,48 @@ class SppTransport : ObdTransport {
     private var input: InputStream? = null
     private var output: OutputStream? = null
 
+    override var lastError = ""
+        private set
+
+    /**
+     * Cheap ELM327 adapters differ in which RFCOMM connection they accept, so try the same
+     * three ways Torque and similar apps do:
+     *  1. secure socket by the SPP service UUID (the standard way),
+     *  2. insecure socket by UUID (many clones need this; no encryption requested),
+     *  3. a direct socket on RFCOMM channel 1 (for adapters with a broken service record).
+     */
     override fun open(device: BluetoothDevice): Boolean {
-        return try {
-            @Suppress("DEPRECATION")
-            BluetoothAdapter.getDefaultAdapter()?.cancelDiscovery()
-            val s = device.createRfcommSocketToServiceRecord(Uuids.SPP)
-            s.connect()
-            socket = s
-            input = s.inputStream
-            output = s.outputStream
-            true
-        } catch (e: Exception) {
-            close()
-            false
+        @Suppress("DEPRECATION")
+        try { BluetoothAdapter.getDefaultAdapter()?.cancelDiscovery() } catch (_: Exception) {}
+
+        val attempts: List<Pair<String, () -> BluetoothSocket>> = listOf(
+            "secure" to { device.createRfcommSocketToServiceRecord(Uuids.SPP) },
+            "insecure" to { device.createInsecureRfcommSocketToServiceRecord(Uuids.SPP) },
+            "channel 1" to {
+                device.javaClass.getMethod("createRfcommSocket", Int::class.javaPrimitiveType)
+                    .invoke(device, 1) as BluetoothSocket
+            },
+        )
+        val errors = ArrayList<String>()
+        for ((name, make) in attempts) {
+            var s: BluetoothSocket? = null
+            try {
+                s = make()
+                s.connect()
+                socket = s
+                input = s.inputStream
+                output = s.outputStream
+                lastError = ""
+                return true
+            } catch (e: Exception) {
+                try { s?.close() } catch (_: Exception) {}
+                errors += "$name: ${e.message ?: e.javaClass.simpleName}"
+                Thread.sleep(300)  // give the adapter a moment before the next way
+            }
         }
+        close()
+        lastError = errors.joinToString("; ")
+        return false
     }
 
     override fun write(text: String): Boolean {
@@ -153,10 +184,14 @@ class BleObdTransport(private val ctx: Context) : ObdTransport {
         }
     }
 
+    override var lastError = ""
+        private set
+
     override fun open(device: BluetoothDevice): Boolean {
         val g = device.connectGatt(ctx, false, callback, BluetoothDevice.TRANSPORT_LE)
         gatt = g
         if (!servicesLatch.await(10, TimeUnit.SECONDS) || !servicesOk) {
+            lastError = "BLE: no connection / services (not a BLE adapter?)"
             close()
             return false
         }
@@ -181,6 +216,7 @@ class BleObdTransport(private val ctx: Context) : ObdTransport {
         }
         val nc = notifyChar
         if (nc == null || writeChar == null) {
+            lastError = "BLE: no serial-style service found"
             close()
             return false
         }

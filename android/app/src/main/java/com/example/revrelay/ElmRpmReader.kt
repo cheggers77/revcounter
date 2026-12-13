@@ -3,13 +3,31 @@ package com.example.revrelay
 /** Talks standard ELM327 AT commands and reads engine RPM (OBD-II Mode 01 PID 0C). */
 class ElmRpmReader(private val t: ObdTransport) {
 
+    /** Why init() failed, for the app's status line. */
+    var lastError = ""
+        private set
+
+    /** What the adapter said in reply to ATZ, e.g. "ELM327 v1.5" (shown in the app). */
+    var adapterId = ""
+        private set
+
     fun init(): Boolean {
         // ATZ reset, echo off, linefeeds off, spaces off, headers off, auto protocol.
         for (cmd in listOf("ATZ", "ATE0", "ATL0", "ATS0", "ATH0", "ATSP0")) {
-            if (!t.write("$cmd\r")) return false
+            if (!t.write("$cmd\r")) {
+                lastError = "could not send $cmd (connection dropped)"
+                return false
+            }
             val reply = t.readReply(if (cmd == "ATZ") 4000 else 2000)
-            if (reply == null && cmd != "ATZ") return false
+            if (cmd == "ATZ") {
+                adapterId = reply?.replace(Regex("[\\r\\n]+"), " ")?.replace("ATZ", "")?.trim().orEmpty()
+                Thread.sleep(300)  // some clones need a moment after a reset
+            } else if (reply == null) {
+                lastError = "no reply to $cmd"
+                return false
+            }
         }
+        lastError = ""
         return true
     }
 

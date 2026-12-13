@@ -289,33 +289,42 @@ class RelayService : Service() {
             return
         }
 
+        val name = try { device.name } catch (_: SecurityException) { null } ?: device.address
+        var attempt = 0
         while (run) {
+            attempt++
             var transport: ObdTransport? = null
+            val errors = ArrayList<String>()
             for (make in transportsFor(device, mode)) {
                 if (!run) return
-                RelayState.obd = "Connecting..."
+                RelayState.obd = "Connecting to $name (attempt $attempt)..."
                 val t = make()
                 if (t.open(device)) {
                     transport = t
                     break
                 }
+                errors += t.lastError
                 t.close()
             }
             if (transport == null) {
-                RelayState.obd = "Cannot connect, retrying"
+                // Classic adapters take one connection at a time, so Torque (or another OBD
+                // app) still running in the background is the most common cause.
+                RelayState.obd = "Cannot connect to $name, retrying. Make sure Torque / other OBD " +
+                    "apps are fully closed (force stop). Details: ${errors.joinToString("; ").take(300)}"
                 sleepQuiet(3000)
                 continue
             }
 
             val elm = ElmRpmReader(transport)
+            RelayState.obd = "Connected to $name, setting up adapter..."
             if (!elm.init()) {
-                RelayState.obd = "Adapter init failed, retrying"
+                RelayState.obd = "Connected, but adapter setup failed (${elm.lastError}), retrying"
                 transport.close()
                 sleepQuiet(2000)
                 continue
             }
 
-            RelayState.obd = "Connected, reading RPM"
+            RelayState.obd = "Connected (${elm.adapterId.ifEmpty { "ELM327" }}), reading RPM"
             var fails = 0
             var cycle = 0
             var speedFails = 0
@@ -347,7 +356,8 @@ class RelayService : Service() {
                 }
             }
             transport.close()
-            if (run) RelayState.obd = "Lost bike data, reconnecting"
+            if (run) RelayState.obd = "Adapter connected but the bike stopped answering RPM " +
+                "(ignition off?), reconnecting"
         }
     }
 

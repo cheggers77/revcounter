@@ -45,6 +45,7 @@ class MainActivity : Activity() {
     private val poll = object : Runnable {
         override fun run() {
             status.text = buildString {
+                if (adapterHint.isNotEmpty()) append("!! $adapterHint\n\n")
                 append(if (RelayState.running) "Relay: RUNNING\n" else "Relay: stopped\n")
                 append("Bike adapter: ${RelayState.obd}\n")
                 append("Gauge: ${RelayState.esp}\n")
@@ -233,30 +234,30 @@ class MainActivity : Activity() {
 
     // ---- permissions ----
 
-    private fun neededPermissions(): List<String> {
-        val list = ArrayList<String>()
+    /** Needed to list, scan for and connect to Bluetooth devices. */
+    private fun btPermissions(): List<String> =
         if (Build.VERSION.SDK_INT >= 31) {
-            list += Manifest.permission.BLUETOOTH_CONNECT
-            list += Manifest.permission.BLUETOOTH_SCAN
+            listOf(Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_SCAN)
         } else {
-            list += Manifest.permission.ACCESS_FINE_LOCATION
+            listOf(Manifest.permission.ACCESS_FINE_LOCATION)
         }
+
+    private fun hasBtPermissions(): Boolean = btPermissions().all {
+        checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED
+    }
+
+    /**
+     * Asked for, but not required for Bluetooth: location gives GPS speed, notifications show
+     * the "Rev Relay running" notice. Refusing them must not hide the adapter list.
+     */
+    private fun optionalPermissions(): List<String> {
+        val list = arrayListOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
         if (Build.VERSION.SDK_INT >= 33) list += Manifest.permission.POST_NOTIFICATIONS
         return list
     }
 
-    private fun hasBtPermissions(): Boolean = neededPermissions().all {
-        checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED
-    }
-
-    /** Asked for, but not required: without it there is no GPS speed fallback. */
-    private val optionalPermissions = listOf(
-        Manifest.permission.ACCESS_FINE_LOCATION,
-        Manifest.permission.ACCESS_COARSE_LOCATION,
-    )
-
     private fun ensurePermissions() {
-        val missing = (neededPermissions() + optionalPermissions).distinct().filter {
+        val missing = (btPermissions() + optionalPermissions()).distinct().filter {
             checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED
         }
         if (missing.isNotEmpty()) requestPermissions(missing.toTypedArray(), 1)
@@ -271,6 +272,11 @@ class MainActivity : Activity() {
 
     private fun adapter() = (getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter
 
+    // Typical adapter names: "OBDII", "OBD2", "V-LINK", "Vgate iCar Pro", "vLinker", "ELM327".
+    private val OBD_NAME = Regex("(?i)obd|elm ?327|vgate|icar|vlink|v-link|veepeak|konnwei")
+
+    private fun prefs() = getSharedPreferences("revrelay", Context.MODE_PRIVATE)
+
     private fun addDevice(d: BluetoothDevice) {
         if (devices.any { it.address == d.address }) return
         devices.add(d)
@@ -278,10 +284,32 @@ class MainActivity : Activity() {
         deviceAdapter.notifyDataSetChanged()
     }
 
+    /**
+     * Fills the list with paired devices and selects the adapter: the one used last time,
+     * otherwise the first whose name looks like an OBD adapter (OBDII, Vgate, iCar, ELM...).
+     * Without this the list starts on whatever is paired first, e.g. earbuds.
+     */
     private fun loadPaired() {
-        if (!hasBtPermissions()) return
-        adapter()?.bondedDevices?.forEach { addDevice(it) }
+        if (!hasBtPermissions()) {
+            adapterHint = "Bluetooth permission ('Nearby devices') not granted - allow it in " +
+                "Settings > Apps > Rev Relay > Permissions, then reopen the app."
+            return
+        }
+        val bonded = try { adapter()?.bondedDevices } catch (_: SecurityException) { null }
+        bonded?.forEach { addDevice(it) }
+        adapterHint = if (devices.isEmpty()) {
+            "No paired Bluetooth devices. Pair the OBD adapter in Android's Bluetooth settings " +
+                "(PIN is usually 1234 or 0000), then reopen the app."
+        } else ""
+
+        val last = prefs().getString("adapter_addr", null)
+        val pick = devices.indexOfFirst { it.address == last }.takeIf { it >= 0 }
+            ?: devices.indexOfFirst { OBD_NAME.containsMatchIn(it.name ?: "") }.takeIf { it >= 0 }
+        if (pick != null) deviceSpinner.setSelection(pick)
     }
+
+    /** Shown at the top of the status when the adapter list cannot be filled. */
+    private var adapterHint = ""
 
     private fun scanBle() {
         if (!hasBtPermissions()) {
@@ -321,7 +349,10 @@ class MainActivity : Activity() {
             .setAction(RelayService.ACTION_START)
             .putExtra(RelayService.EXTRA_DEMO, demo)
             .putExtra(RelayService.EXTRA_MODE, modes[modeSpinner.selectedItemPosition])
-        if (idx >= 0) intent.putExtra(RelayService.EXTRA_ADDR, devices[idx].address)
+        if (idx >= 0) {
+            intent.putExtra(RelayService.EXTRA_ADDR, devices[idx].address)
+            prefs().edit().putString("adapter_addr", devices[idx].address).apply()  // pick it next time
+        }
         startForegroundService(intent)
     }
 }
