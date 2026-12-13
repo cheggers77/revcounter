@@ -41,7 +41,15 @@ Tunables are in `firmware/src/config.h`: `MAX_RPM`, `SHIFT_RPM`, `REDLINE_RPM`, 
 The defaults (8000 / 5000 / 6000) are guesses. Check your bike's real redline.
 
 Screens (BOOT button, short press cycles): speed and revs (speed in the middle of the RPM
-arc), revs only, speed only, navigation. Speed is shown in mph.
+arc), revs only, retro, speed only, navigation. Speed is shown in mph.
+
+Retro screen: a classic analogue rev counter. Black face with cream serif numerals 0-8,
+ticks every 250 rpm, a red zone printed on the dial from the redline, a red-orange needle
+with a counterweight and chrome hub, and a chrome bezel. Speed shows in a three-drum
+"odometer" window (leading zeros dimmed), with the gear in a small round window and the
+clock below. Instead of the thin edge ring, the bezel itself lights up amber / flashing red
+for the shift light, and green / blue for alerts. Uses smooth GFX fonts (see
+`firmware/src/fonts/README.md`).
 
 Gear indicator: the app works out the gear from RPM / speed (fixed for each gear) and learns
 the five gears from steady riding, remembering them between rides. It shows nothing until all

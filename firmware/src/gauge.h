@@ -14,6 +14,7 @@ enum class GaugeState : uint8_t {
 enum class GaugeScreen : uint8_t {
   SpeedAndRevs,  // revs arc with speed in the middle
   RevsOnly,
+  Retro,         // classic analogue needle rev counter
   SpeedOnly,
   Nav,           // turn-by-turn from Google Maps
   Count

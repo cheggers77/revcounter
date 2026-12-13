@@ -4,6 +4,11 @@
 #include <math.h>
 
 #include "config.h"
+#include "fonts/FreeMonoBold12pt7b.h"
+#include "fonts/FreeMonoBold9pt7b.h"
+#include "fonts/FreeSerifBold12pt7b.h"
+#include "fonts/FreeSerifBold18pt7b.h"
+#include "fonts/FreeSerifItalic9pt7b.h"
 #include "pin_config.h"
 #include "rpm_link.h"  // ALERT_* types
 
@@ -38,6 +43,15 @@ constexpr uint16_t C_DIM = rgb(70, 70, 80);       // the road not taken, on nav 
 constexpr uint16_t C_ALERT = rgb(37, 211, 102);  // WhatsApp green
 constexpr uint16_t C_CALL = rgb(0, 160, 255);    // phone call blue
 constexpr uint16_t C_NAV = rgb(0, 200, 220);     // navigation teal
+
+// Retro screen palette: cream markings on black, red-orange needle, chrome bezel.
+constexpr uint16_t C_CREAM = rgb(235, 225, 195);
+constexpr uint16_t C_CREAM_DIM = rgb(120, 112, 92);
+constexpr uint16_t C_NEEDLE = rgb(235, 80, 35);
+constexpr uint16_t C_CHROME_HI = rgb(215, 215, 222);
+constexpr uint16_t C_CHROME_MID = rgb(140, 140, 148);
+constexpr uint16_t C_CHROME_LO = rgb(55, 55, 62);
+constexpr uint16_t C_ODO_BG = rgb(20, 20, 22);
 
 const char *alertTitle(char type) {
   switch (type) {
@@ -76,6 +90,20 @@ void centerText(const char *s, int cx, int cy, uint8_t size, uint16_t col) {
   cv->print(s);
 }
 
+// Same as centerText but with a smooth GFX font (size 1); resets to the built-in font after.
+void centerTextF(const GFXfont *font, const char *s, int cx, int cy, uint16_t col) {
+  int16_t x1, y1;
+  uint16_t w, h;
+  cv->setFont(font);
+  cv->setTextSize(1);
+  cv->setTextWrap(false);
+  cv->getTextBounds(s, 0, 0, &x1, &y1, &w, &h);
+  cv->setCursor(cx - (int)w / 2 - x1, cy - (int)h / 2 - y1);
+  cv->setTextColor(col);
+  cv->print(s);
+  cv->setFont((const GFXfont *)nullptr);
+}
+
 uint16_t colorForRpm(float rpm, bool live) {
   if (!live) return C_IDLE;
   if (rpm >= REDLINE_RPM) return C_RED;
@@ -83,18 +111,45 @@ uint16_t colorForRpm(float rpm, bool live) {
   return C_NORMAL;
 }
 
-void ring(uint16_t col) {
-  cv->fillCircle(CX, CY, CX - 1, col);
-  cv->fillCircle(CX, CY, CX - 9, C_BLACK);
+// Fills the ring between radii rIn and rOut around the screen centre, touching only the
+// ring's own pixels (two short spans per row) instead of filling whole discs.
+void fillAnnulus(int rIn, int rOut, uint16_t col) {
+  const int ro2 = rOut * rOut, ri2 = rIn * rIn;
+  for (int dy = -rOut; dy <= rOut; dy++) {
+    const int xo = (int)sqrtf((float)(ro2 - dy * dy));
+    if (dy * dy < ri2) {
+      const int xi = (int)ceilf(sqrtf((float)(ri2 - dy * dy)));
+      if (xo >= xi) {
+        cv->drawFastHLine(CX - xo, CY + dy, xo - xi + 1, col);
+        cv->drawFastHLine(CX + xi, CY + dy, xo - xi + 1, col);
+      }
+    } else {
+      cv->drawFastHLine(CX - xo, CY + dy, 2 * xo + 1, col);
+    }
+  }
 }
 
-// Shift ring around the edge: steady amber above SHIFT, flashing red above REDLINE.
-void drawShiftRing(float rpm, uint32_t nowMs) {
-  if (rpm >= REDLINE_RPM) {
-    if (((nowMs / 100) % 2) == 0) ring(C_RED);
-  } else {
-    ring(C_SHIFT);
+void ring(uint16_t col) { fillAnnulus(CX - 9, CX - 1, col); }
+
+// Edge ring state for this frame. Shift light wins over alerts:
+//  - steady amber above SHIFT, red flashing at 5 Hz above REDLINE;
+//  - otherwise an alert colour (calls blink at 2 Hz, messages are steady).
+// Returns false when no ring should show this frame.
+bool ringState(const GaugeFrame &f, float rpm, bool live, uint16_t alertCol, uint16_t &col) {
+  if (live && rpm >= REDLINE_RPM) {
+    col = C_RED;
+    return ((f.nowMs / 100) % 2) == 0;
   }
+  if (live && rpm >= SHIFT_RPM) {
+    col = C_SHIFT;
+    return true;
+  }
+  if (f.alertText != nullptr) {
+    col = alertCol;
+    const bool isCall = f.alertType == ALERT_CALL || f.alertType == ALERT_WA_CALL;
+    return !isCall || ((f.nowMs / 250) % 2) == 0;
+  }
+  return false;
 }
 
 // Segmented arc plus ticks and 0..8 labels.
@@ -330,6 +385,127 @@ void drawNavPopup(const NavInfo &n) {
   }
 }
 
+// ---- retro analogue rev counter --------------------------------------------------------
+
+constexpr int R_FACE = 220;  // inside the bezel
+
+// Chrome bezel: concentric bands light-dark-light for a polished rim. When the shift
+// light or an alert is on, the whole rim glows in that colour instead.
+void retroBezel(bool tinted, uint16_t tint) {
+  // The face is already black (fillScreen); only the rim's pixels are drawn.
+  const int in = R_FACE + 1;
+  if (tinted) {
+    fillAnnulus(in, CX, tint);
+    return;
+  }
+  fillAnnulus(in, CX, C_CHROME_LO);       // outer edge
+  fillAnnulus(in, CX - 2, C_CHROME_MID);
+  fillAnnulus(in, CX - 4, C_CHROME_HI);   // highlight
+  fillAnnulus(in, CX - 7, C_CHROME_MID);
+  fillAnnulus(in, CX - 10, C_CHROME_LO);  // inner edge
+}
+
+float retroAngle(float rpm) { return START_DEG + SWEEP_DEG * rpm / MAX_RPM; }
+
+void retroDial() {
+  // Red zone printed on the dial, just inside the rim.
+  for (float r = REDLINE_RPM; r < MAX_RPM; r += 25) {
+    quad(retroAngle(r), retroAngle(fminf(r + 30, MAX_RPM)), 202, 212, C_RED);
+  }
+  // Ticks every 250 rpm: long at 1000s, medium at 500s, short in between.
+  for (int v = 0; v <= MAX_RPM; v += 250) {
+    const float a = retroAngle(v) * DEG_TO_RAD;
+    const bool major = v % 1000 == 0, half = v % 500 == 0;
+    const float rIn = major ? 182 : half ? 194 : 202;
+    const float w = major ? 4.5f : half ? 3.0f : 2.0f;
+    const uint16_t col = v >= REDLINE_RPM ? C_RED : C_CREAM;
+    thickLine(CX + cosf(a) * 212, CY + sinf(a) * 212, CX + cosf(a) * rIn, CY + sinf(a) * rIn, w, col);
+  }
+  // Serif numerals 0..8.
+  for (int k = 0; k * 1000 <= MAX_RPM; k++) {
+    const float a = retroAngle(k * 1000) * DEG_TO_RAD;
+    char lbl[3];
+    snprintf(lbl, sizeof(lbl), "%d", k);
+    centerTextF(&FreeSerifBold18pt7b, lbl, I(CX + cosf(a) * 155), I(CY + sinf(a) * 155),
+                k * 1000 >= REDLINE_RPM ? C_RED : C_CREAM);
+  }
+  centerTextF(&FreeSerifItalic9pt7b, "RPM", CX, CY - 78, C_CREAM);
+  centerTextF(&FreeSerifItalic9pt7b, "x1000", CX, CY - 56, C_CREAM_DIM);
+}
+
+// Speed in a three-drum "odometer" window, leading zeros dimmed (e.g. 038).
+void retroOdometer(float speedMph, bool live, int cx, int cy) {
+  const int cellW = 34, w = cellW * 3 + 6, h = 40;
+  const int x0 = cx - w / 2, y0 = cy - h / 2;
+  cv->fillRoundRect(x0, y0, w, h, 6, C_ODO_BG);
+  cv->drawRoundRect(x0, y0, w, h, 6, C_CHROME_MID);
+  cv->drawRoundRect(x0 + 1, y0 + 1, w - 2, h - 2, 5, C_CHROME_LO);
+  for (int i = 1; i < 3; i++) {
+    const int x = x0 + 3 + i * cellW;
+    cv->drawFastVLine(x, y0 + 4, h - 8, C_CHROME_LO);
+  }
+  const bool have = live && speedMph >= 0;
+  const int v = have ? (int)(speedMph + 0.5f) : 0;
+  char d[4];
+  snprintf(d, sizeof(d), "%03d", v > 999 ? 999 : v);
+  for (int i = 0; i < 3; i++) {
+    char c[2] = {have ? d[i] : '-', 0};
+    const bool leadingZero = have && d[i] == '0' && i < 2 && (i == 0 || d[0] == '0');
+    centerTextF(&FreeMonoBold12pt7b, c, x0 + 3 + i * cellW + cellW / 2, cy,
+                (!have || leadingZero) ? C_CREAM_DIM : C_CREAM);
+  }
+}
+
+// Tapered needle with a short counterweight tail, and a chrome hub.
+void retroNeedle(float rpm) {
+  const float a = retroAngle(rpm) * DEG_TO_RAD;
+  const float dx = cosf(a), dy = sinf(a);  // along the needle
+  const float px = -dy, py = dx;           // across it
+  const float tip = 196, tail = 34;
+  const float wHub = 6.5f, wTip = 1.5f, wTail = 4.5f;
+  // Hub -> tip
+  cv->fillTriangle(I(CX + px * wHub), I(CY + py * wHub), I(CX - px * wHub), I(CY - py * wHub),
+                   I(CX + dx * tip + px * wTip), I(CY + dy * tip + py * wTip), C_NEEDLE);
+  cv->fillTriangle(I(CX - px * wHub), I(CY - py * wHub), I(CX + dx * tip - px * wTip),
+                   I(CY + dy * tip - py * wTip), I(CX + dx * tip + px * wTip),
+                   I(CY + dy * tip + py * wTip), C_NEEDLE);
+  // Hub -> tail
+  cv->fillTriangle(I(CX + px * wHub), I(CY + py * wHub), I(CX - px * wHub), I(CY - py * wHub),
+                   I(CX - dx * tail + px * wTail), I(CY - dy * tail + py * wTail), C_NEEDLE);
+  cv->fillTriangle(I(CX - px * wHub), I(CY - py * wHub), I(CX - dx * tail - px * wTail),
+                   I(CY - dy * tail - py * wTail), I(CX - dx * tail + px * wTail),
+                   I(CY - dy * tail + py * wTail), C_NEEDLE);
+  cv->fillCircle(CX, CY, 16, C_CHROME_MID);
+  cv->fillCircle(CX, CY, 12, C_CHROME_HI);
+  cv->fillCircle(CX, CY, 6, C_CHROME_LO);
+}
+
+void drawRetro(const GaugeFrame &f, float rpm, bool live, bool ringOn, uint16_t ringCol) {
+  retroBezel(ringOn, ringCol);
+  retroDial();
+
+  // Everything below the hub sits in the open gap at the bottom of the dial, where the
+  // needle never goes (0 rpm is at 135 degrees, 8000 at 45).
+  retroOdometer(f.speedMph, live, CX, CY + 72);
+  centerTextF(&FreeSerifItalic9pt7b, "MPH", CX, CY + 106, C_CREAM_DIM);
+
+  if (live && f.gear > 0) {
+    cv->fillCircle(CX, CY + 143, 21, C_ODO_BG);
+    cv->drawCircle(CX, CY + 143, 21, C_CHROME_MID);
+    cv->drawCircle(CX, CY + 143, 20, C_CHROME_LO);
+    char g[3];
+    snprintf(g, sizeof(g), "%u", (unsigned)f.gear);
+    centerTextF(&FreeSerifBold12pt7b, g, CX, CY + 143, C_CREAM);
+  } else if (!live) {
+    drawStatus(f.state, CY + 143);
+  }
+  if (f.clockText != nullptr) {
+    centerTextF(&FreeMonoBold9pt7b, f.clockText, CX, CY + 185, C_CREAM_DIM);
+  }
+
+  retroNeedle(rpm);  // last, so it sweeps over the markings
+}
+
 }  // namespace
 
 bool gaugeBegin() {
@@ -350,14 +526,10 @@ void gaugeDraw(const GaugeFrame &f) {
 
   cv->fillScreen(C_BLACK);
   // Edge rings are drawn first (as a filled disc then a black inner disc), so all
-  // other content goes on top. The shift ring takes priority over the alert ring.
-  if (live && rpm >= SHIFT_RPM) {
-    drawShiftRing(rpm, f.nowMs);
-  } else if (f.alertText != nullptr) {
-    // Calls blink (2 Hz) to stand out from a message; messages are steady.
-    const bool isCall = f.alertType == ALERT_CALL || f.alertType == ALERT_WA_CALL;
-    if (!isCall || ((f.nowMs / 250) % 2) == 0) ring(alertCol);
-  }
+  // other content goes on top. On the retro screen the chrome bezel lights up instead.
+  uint16_t ringCol = 0;
+  const bool ringOn = ringState(f, rpm, live, alertCol, ringCol);
+  if (ringOn && f.screen != GaugeScreen::Retro) ring(ringCol);
 
   char num[8];
   int shownRpm = ((int)(rpm + 5) / 10) * 10;
@@ -395,6 +567,9 @@ void gaugeDraw(const GaugeFrame &f) {
       drawStatus(f.state, CY + 150);
       break;
     }
+    case GaugeScreen::Retro:
+      drawRetro(f, rpm, live, ringOn, ringCol);
+      break;
     case GaugeScreen::Nav:
       drawNavScreen(f, live);
       break;
@@ -402,8 +577,8 @@ void gaugeDraw(const GaugeFrame &f) {
       break;
   }
 
-  // Clock in the open gap at the bottom, below the ends of the arc.
-  if (f.clockText != nullptr) {
+  // Clock in the open gap at the bottom, below the ends of the arc (retro draws its own).
+  if (f.clockText != nullptr && f.screen != GaugeScreen::Retro) {
     centerText(f.clockText, CX, CY + 180, 3, C_TICK);
   }
 
