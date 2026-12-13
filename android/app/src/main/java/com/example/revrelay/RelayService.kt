@@ -34,6 +34,7 @@ object RelayState {
     @Volatile var gps = "off"
     @Volatile var lastAlert = ""
     @Volatile var navDebug = ""
+    @Volatile var obdLog = ""
     @Volatile var running = false
 }
 
@@ -58,6 +59,8 @@ class RelayService : Service() {
         private const val GPS_STALE_MS = 3000L
         private const val OBD_SPEED_MAX_FAILS = 5   // then stop asking the bike for speed
         private const val GPS_STILL_MPS = 1.0f      // below ~2 mph, GPS speed is mostly noise
+        private const val OBD_MIN_INTERVAL_MS = 120L   // at most ~8 OBD requests per second
+        private const val RECONNECT_PAUSE_MS = 3000L   // let a struggling adapter recover
     }
 
     @Volatile private var gpsKmh = -1
@@ -315,12 +318,12 @@ class RelayService : Service() {
                 continue
             }
 
-            val elm = ElmRpmReader(transport)
+            val elm = ElmRpmReader(transport) { obdLog(it) }
             RelayState.obd = "Connected to $name, setting up adapter..."
             if (!elm.init()) {
                 RelayState.obd = "Connected, but adapter setup failed (${elm.lastError}), retrying"
                 transport.close()
-                sleepQuiet(2000)
+                sleepQuiet(RECONNECT_PAUSE_MS)
                 continue
             }
 
@@ -329,35 +332,74 @@ class RelayService : Service() {
             var cycle = 0
             var speedFails = 0
             var speedSeen = false
-            while (run && fails < 10) {
+            var lastRequest = 0L
+            var adapterHung = false
+            while (run && !adapterHung) {
+                // Pace requests: cheap ELM327 clones lock up if asked back-to-back as fast as
+                // they answer. ~8 requests a second is plenty for a smooth gauge.
+                val wait = OBD_MIN_INTERVAL_MS - (System.currentTimeMillis() - lastRequest)
+                if (wait > 0) sleepQuiet(wait)
+                lastRequest = System.currentTimeMillis()
+
                 val rpm = elm.readRpm()
-                if (rpm != null) {
-                    fails = 0
-                    publish(rpm)
-                    // Speed changes slowly, so read it on every third cycle to keep RPM fast.
-                    // A missing speed answer is not treated as a lost connection. If the bike
-                    // never answers, stop asking (GPS takes over) so RPM stays as fast as it can.
-                    val askSpeed = speedSeen || speedFails < OBD_SPEED_MAX_FAILS
-                    if (askSpeed && cycle % 3 == 0) {
-                        val kmh = elm.readSpeedKmh()
-                        if (kmh != null) {
-                            speedSeen = true
-                            speedFails = 0
-                            publishSpeed(kmh)
-                            RelayState.obdSpeed = "supported"
-                        } else if (!speedSeen && ++speedFails >= OBD_SPEED_MAX_FAILS) {
-                            RelayState.obdSpeed = "not supported by the bike, using GPS"
+                if (rpm == null) {
+                    fails++
+                    if (fails >= 5) {
+                        // Is it the adapter that stopped, or just the bike not answering
+                        // (ignition off, ECU busy)? Only reconnect if the adapter itself is silent.
+                        if (elm.adapterAlive()) {
+                            RelayState.obd = "Adapter OK but the bike is not answering RPM (ignition on?)"
+                            fails = 0
+                            sleepQuiet(1000)
+                        } else {
+                            adapterHung = true
                         }
                     }
-                    cycle++
-                } else {
-                    fails++
-                    sleepQuiet(100)
+                    continue
                 }
+                if (fails > 0 || !RelayState.obd.startsWith("Connected (")) {
+                    RelayState.obd = "Connected (${elm.adapterId.ifEmpty { "ELM327" }}), reading RPM"
+                }
+                fails = 0
+                publish(rpm)
+
+                // Speed changes slowly, so read it on every third cycle to keep RPM fast.
+                // A missing speed answer is not treated as a lost connection. If the bike
+                // never answers, stop asking (GPS takes over) so RPM stays as fast as it can.
+                val askSpeed = speedSeen || speedFails < OBD_SPEED_MAX_FAILS
+                if (askSpeed && cycle % 3 == 0) {
+                    sleepQuiet(OBD_MIN_INTERVAL_MS)  // same pacing as RPM requests
+                    lastRequest = System.currentTimeMillis()
+                    val kmh = elm.readSpeedKmh()
+                    if (kmh != null) {
+                        speedSeen = true
+                        speedFails = 0
+                        publishSpeed(kmh)
+                        RelayState.obdSpeed = "supported"
+                    } else if (!speedSeen && ++speedFails >= OBD_SPEED_MAX_FAILS) {
+                        RelayState.obdSpeed = "not supported by the bike, using GPS"
+                    }
+                }
+                cycle++
             }
             transport.close()
-            if (run) RelayState.obd = "Adapter connected but the bike stopped answering RPM " +
-                "(ignition off?), reconnecting"
+            if (run) {
+                RelayState.obd = "Adapter stopped answering, reconnecting in a moment..."
+                // Give the adapter time to recover before opening a new connection.
+                sleepQuiet(RECONNECT_PAUSE_MS)
+            }
+        }
+    }
+
+    // Last few OBD commands and replies, shown in the app to diagnose adapter problems.
+    private val obdLines = ArrayDeque<String>()
+
+    private fun obdLog(line: String) {
+        synchronized(obdLines) {
+            val t = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.UK).format(java.util.Date())
+            obdLines.addLast("$t $line")
+            while (obdLines.size > 12) obdLines.removeFirst()
+            RelayState.obdLog = obdLines.joinToString("\n")
         }
     }
 

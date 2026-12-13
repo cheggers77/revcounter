@@ -1,52 +1,107 @@
 package com.example.revrelay
 
-/** Talks standard ELM327 AT commands and reads engine RPM (OBD-II Mode 01 PID 0C). */
-class ElmRpmReader(private val t: ObdTransport) {
+/**
+ * Talks standard ELM327 AT commands and reads engine RPM (PID 0C) and speed (PID 0D).
+ *
+ * Written to be gentle with cheap ELM327 clones: it waits for the adapter to be ready after a
+ * reset, retries setup commands, and never sends a request until the previous answer (the '>'
+ * prompt) has arrived. The caller paces requests (see RelayService).
+ */
+class ElmRpmReader(private val t: ObdTransport, private val log: (String) -> Unit = {}) {
 
     /** Why init() failed, for the app's status line. */
     var lastError = ""
         private set
 
-    /** What the adapter said in reply to ATZ, e.g. "ELM327 v1.5" (shown in the app). */
+    /** What the adapter said in reply to ATZ / ATI, e.g. "ELM327 v1.5" (shown in the app). */
     var adapterId = ""
         private set
 
+    /** Sends one command and waits for the prompt. Returns the reply text, or null. */
+    private fun cmd(c: String, timeoutMs: Long): String? {
+        if (!t.write("$c\r")) {
+            log("> $c   (send failed)")
+            return null
+        }
+        val reply = t.readReply(timeoutMs)
+        log("> $c   < ${reply?.let { clean(it) } ?: "(no reply in ${timeoutMs} ms)"}")
+        return reply
+    }
+
+    /** Same, retried a few times, for setup commands. */
+    private fun cmdRetry(c: String, timeoutMs: Long = 2500, tries: Int = 3): String? {
+        repeat(tries) {
+            cmd(c, timeoutMs)?.let { return it }
+            Thread.sleep(300)
+        }
+        return null
+    }
+
+    /**
+     * Waits until the adapter answers. Uses ATI (it only prints the version), not an empty
+     * line: on an ELM327 an empty line repeats the previous command, which straight after
+     * ATZ would reset the adapter again. Any partly received command is answered with "?",
+     * which still ends in a prompt, so this also clears a confused state.
+     */
+    private fun sync(tries: Int): Boolean {
+        repeat(tries) {
+            if (cmd("ATI", 1500) != null) return true
+            Thread.sleep(300)
+        }
+        return false
+    }
+
     fun init(): Boolean {
-        // ATZ reset, echo off, linefeeds off, spaces off, headers off, auto protocol.
-        for (cmd in listOf("ATZ", "ATE0", "ATL0", "ATS0", "ATH0", "ATSP0")) {
-            if (!t.write("$cmd\r")) {
-                lastError = "could not send $cmd (connection dropped)"
+        sync(3)
+
+        // Reset. Clones can take a second or two to come back, and the reply may arrive late.
+        val z = cmd("ATZ", 5000)
+        adapterId = z?.let { clean(it).replace("ATZ", "").trim() }.orEmpty()
+        Thread.sleep(800)
+        if (!sync(4)) {
+            lastError = "adapter not answering after reset (unplug it for 10 s, then retry)"
+            return false
+        }
+
+        // Echo off, linefeeds off, spaces off, headers off, adaptive timing, auto protocol.
+        for (c in listOf("ATE0", "ATL0", "ATS0", "ATH0")) {
+            if (cmdRetry(c) == null) {
+                lastError = "no reply to $c"
                 return false
             }
-            val reply = t.readReply(if (cmd == "ATZ") 4000 else 2000)
-            if (cmd == "ATZ") {
-                adapterId = reply?.replace(Regex("[\\r\\n]+"), " ")?.replace("ATZ", "")?.trim().orEmpty()
-                Thread.sleep(300)  // some clones need a moment after a reset
-            } else if (reply == null) {
-                lastError = "no reply to $cmd"
-                return false
-            }
+        }
+        cmdRetry("ATAT1", tries = 1)  // optional; not all clones support it
+        if (cmdRetry("ATSP0") == null) {
+            lastError = "no reply to ATSP0"
+            return false
+        }
+        if (adapterId.isEmpty() || adapterId.contains("?")) {
+            adapterId = cmd("ATI", 2000)?.let { clean(it) }.orEmpty()
         }
         lastError = ""
         return true
     }
 
+    /** True if the adapter itself still answers (used to tell "bike silent" from "adapter hung"). */
+    fun adapterAlive(): Boolean = sync(2)
+
     /** Returns RPM, or null if the bike did not answer with a valid value. */
     fun readRpm(): Int? {
-        if (!t.write("010C\r")) return null
-        // First request can take several seconds while the adapter searches for the protocol.
-        val reply = t.readReply(8000) ?: return null
+        // The first request can take several seconds while the adapter finds the protocol.
+        val reply = cmd("010C", 8000) ?: return null
         return parse(reply)
     }
 
     /** Returns vehicle speed in km/h (PID 0D), or null if the bike did not answer. */
     fun readSpeedKmh(): Int? {
-        if (!t.write("010D\r")) return null
-        val reply = t.readReply(4000) ?: return null
+        val reply = cmd("010D", 4000) ?: return null
         return parseSpeed(reply)
     }
 
     companion object {
+        /** One-line version of a reply for the log: no CR/LF runs. */
+        fun clean(s: String) = s.replace(Regex("[\\r\\n]+"), " ").trim().take(60)
+
         fun parseSpeed(reply: String): Int? {
             val s = reply.uppercase().filter { it.isLetterOrDigit() }
             val i = s.indexOf("410D")

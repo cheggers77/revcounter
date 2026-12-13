@@ -58,7 +58,8 @@ class MainActivity : Activity() {
                 val access = if (AlertPrefs.hasNotificationAccess(this@MainActivity)) "granted" else "NOT granted"
                 append("Notification access: $access\n")
                 append("Last alert: ${RelayState.lastAlert.ifEmpty { "-" }}\n")
-                append("Nav debug: ${RelayState.navDebug.ifEmpty { "- (start Google Maps navigation)" }}")
+                append("Nav debug: ${RelayState.navDebug.ifEmpty { "- (start Google Maps navigation)" }}\n\n")
+                append("OBD log (last commands > and replies <):\n${RelayState.obdLog.ifEmpty { "-" }}")
             }
             handler.postDelayed(this, 500)
         }
@@ -174,7 +175,11 @@ class MainActivity : Activity() {
             setOnClickListener { runTestRoute() }
         })
 
-        status = TextView(this).apply { textSize = 16f; setPadding(0, pad, 0, 0) }
+        status = TextView(this).apply {
+            textSize = 16f
+            setPadding(0, pad, 0, 0)
+            setTextIsSelectable(true)  // so the OBD log can be copied and shared
+        }
         add(status)
         setContentView(ScrollView(this).apply { addView(root) })
 
