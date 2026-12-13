@@ -2,6 +2,7 @@
 #include <Arduino.h>
 
 #include "nav.h"
+#include "weather.h"
 
 // BLE peripheral that receives data from the phone. All values little-endian.
 //
@@ -22,6 +23,11 @@
 //   bytes 6-13 distance text as Maps shows it, ASCII, NUL-padded (NAV_DIST_LEN)
 //   bytes 14.. road name, ASCII (up to NAV_ROAD_LEN)
 //   Needs a raised MTU for the full road name; with the default MTU it is cut to 6 chars.
+//
+// Weather message (bytes 0-1 = 0xFD 0xFF, i.e. 0xFFFD), 14 bytes:
+//   2 WMO code, 3 flags (bit0 day, bit1 valid), 4 temp C (int8), 5 feels-like C (int8),
+//   6 wind mph, 7 gust mph, 8 minutes to rain (255 = dry 3 h), 9 rain % next hour,
+//   10 max rain % next 3 h, 11 high C (int8), 12 low C (int8), 13 forecast age in minutes.
 #define ALERT_MAX_LEN 11
 #define BLE_MTU 185
 
@@ -46,4 +52,7 @@ bool takeAlert(char &type, char *buf, size_t n);
 
 // Returns true once per newly received navigation message.
 bool takeNav(NavInfo &out);
+
+// Returns true once per newly received weather message.
+bool takeWeather(WeatherInfo &out);
 }  // namespace RpmLink

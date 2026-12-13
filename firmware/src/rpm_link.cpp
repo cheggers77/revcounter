@@ -27,6 +27,10 @@ portMUX_TYPE g_navMux = portMUX_INITIALIZER_UNLOCKED;
 NavInfo g_nav;
 uint32_t g_navSeq = 0;
 
+// Latest weather (same lock as nav: both are small, rare messages).
+WeatherInfo g_weather;
+uint32_t g_weatherSeq = 0;
+
 // Copies up to maxLen printable ASCII bytes from v[start..] into out (NUL-terminated).
 // Stops at the first NUL (fields are NUL-padded).
 template <typename T>
@@ -54,6 +58,29 @@ class RpmCb : public BLECharacteristicCallbacks {
     // length() and operator[] work for both.
     auto v = c->getValue();
     const uint32_t now = millis();
+
+    // Weather message: bytes 0-1 = 0xFFFD marker (see rpm_link.h).
+    if (v.length() >= 14 && (uint8_t)v[0] == 0xFD && (uint8_t)v[1] == 0xFF) {
+      WeatherInfo w;
+      w.code = (uint8_t)v[2];
+      w.isDay = ((uint8_t)v[3] & 1) != 0;
+      w.valid = ((uint8_t)v[3] & 2) != 0;
+      w.tempC = (int8_t)v[4];
+      w.feelsC = (int8_t)v[5];
+      w.windMph = (uint8_t)v[6];
+      w.gustMph = (uint8_t)v[7];
+      w.rainInMin = (uint8_t)v[8];
+      w.rainProb1h = (uint8_t)v[9];
+      w.rainProb3h = (uint8_t)v[10];
+      w.highC = (int8_t)v[11];
+      w.lowC = (int8_t)v[12];
+      w.ageMin = (uint8_t)v[13];
+      portENTER_CRITICAL(&g_navMux);
+      g_weather = w;
+      g_weatherSeq++;
+      portEXIT_CRITICAL(&g_navMux);
+      return;
+    }
 
     // Navigation message: bytes 0-1 = 0xFFFE marker (see rpm_link.h).
     if (v.length() >= 6 && (uint8_t)v[0] == 0xFE && (uint8_t)v[1] == 0xFF) {
@@ -147,6 +174,19 @@ uint16_t rpm() { return g_rpm; }
 int speedKmh() { return g_speedKmh; }
 uint8_t gear() { return g_gear; }
 uint32_t lastUpdateMs() { return g_lastMs; }
+
+bool takeWeather(WeatherInfo &out) {
+  static uint32_t seen = 0;
+  bool fresh = false;
+  portENTER_CRITICAL(&g_navMux);
+  if (g_weatherSeq != seen) {
+    seen = g_weatherSeq;
+    out = g_weather;
+    fresh = true;
+  }
+  portEXIT_CRITICAL(&g_navMux);
+  return fresh;
+}
 
 bool takeNav(NavInfo &out) {
   static uint32_t seen = 0;

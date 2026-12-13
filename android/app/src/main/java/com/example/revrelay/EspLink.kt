@@ -167,6 +167,28 @@ class EspLink(private val ctx: Context) {
         return write(g, ch, header + road)
     }
 
+    /**
+     * Sends a weather message (see firmware/src/rpm_link.h): 0xFD 0xFF marker, WMO code, flags,
+     * temperature, feels-like, wind, gusts, minutes to rain, rain chances, high, low, age.
+     * 14 bytes, so it fits even the default 20-byte write.
+     */
+    fun sendWeather(w: WeatherInfo?): Boolean {
+        val g = gatt ?: return false
+        val ch = rpmChar ?: return false
+        if (!connected || w == null) return false
+        fun s8(v: Int) = v.coerceIn(-128, 127).toByte()
+        fun u8(v: Int) = v.coerceIn(0, 255).toByte()
+        val ageMin = ((System.currentTimeMillis() - w.fetchedAtMs) / 60_000).toInt()
+        val bytes = byteArrayOf(
+            0xFD.toByte(), 0xFF.toByte(),
+            u8(w.code), u8((if (w.isDay) 1 else 0) or 2 /* bit1 = valid */),
+            s8(w.tempC), s8(w.feelsC), u8(w.windMph), u8(w.gustMph),
+            u8(if (w.rainInMin < 0) 255 else w.rainInMin), u8(w.rainProb1h), u8(w.rainProb3h),
+            s8(w.highC), s8(w.lowC), u8(ageMin),
+        )
+        return write(g, ch, bytes)
+    }
+
     private fun write(g: BluetoothGatt, ch: BluetoothGattCharacteristic, bytes: ByteArray): Boolean {
         val type = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
         return if (Build.VERSION.SDK_INT >= 33) {

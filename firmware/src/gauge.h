@@ -2,6 +2,7 @@
 #include <Arduino.h>
 
 #include "nav.h"
+#include "weather.h"
 
 enum class GaugeState : uint8_t {
   Waiting,  // no phone connected
@@ -16,6 +17,7 @@ enum class GaugeScreen : uint8_t {
   RevsOnly,
   Retro,         // classic analogue needle rev counter
   SpeedOnly,
+  Weather,       // forecast from the phone
   Nav,           // turn-by-turn from Google Maps
   Count
 };
@@ -32,6 +34,8 @@ struct GaugeFrame {
   char alertType = 0;               // ALERT_MESSAGE / ALERT_CALL / ALERT_WA_CALL
   const char *alertText = nullptr;  // name for the alert pop-up, or nullptr for none
   const NavInfo *nav = nullptr;     // active route, or nullptr for none
+  const WeatherInfo *weather = nullptr;  // latest forecast, or nullptr if none / too old
+  uint16_t weatherAgeMin = 0;       // how old that forecast is now
   bool navPopup = false;            // show a turn pop-up over a non-Nav screen
 };
 

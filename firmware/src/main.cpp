@@ -121,7 +121,17 @@ void loop() {
   if (RpmLink::takeNav(nav)) navRxMs = now;
   const bool navActive = nav.maneuver != NAV_NONE && navRxMs != 0 && now - navRxMs < NAV_TIMEOUT_MS;
 
+  // Weather: the phone re-sends it every minute. Keep showing the last forecast if the phone
+  // goes away, with its age, but drop it after WEATHER_MAX_AGE_MIN.
+  static WeatherInfo weather;
+  static uint32_t weatherRxMs = 0;
+  if (RpmLink::takeWeather(weather)) weatherRxMs = now;
+  const uint32_t weatherAge = weather.ageMin + (now - weatherRxMs) / 60000;
+  const bool weatherOk = weather.valid && weatherRxMs != 0 && weatherAge <= WEATHER_MAX_AGE_MIN;
+
   GaugeFrame f;
+  f.weather = weatherOk ? &weather : nullptr;
+  f.weatherAgeMin = weatherOk ? weatherAge : 0;
   f.rpm = shownRpm;
   f.speedMph = shownMph;
   if (state == GaugeState::Demo) {

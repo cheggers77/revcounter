@@ -58,7 +58,8 @@ class MainActivity : Activity() {
                 val access = if (AlertPrefs.hasNotificationAccess(this@MainActivity)) "granted" else "NOT granted"
                 append("Notification access: $access\n")
                 append("Last alert: ${RelayState.lastAlert.ifEmpty { "-" }}\n")
-                append("Nav debug: ${RelayState.navDebug.ifEmpty { "- (start Google Maps navigation)" }}\n\n")
+                append("Nav debug: ${RelayState.navDebug.ifEmpty { "- (start Google Maps navigation)" }}\n")
+                append("Weather: ${RelayState.weather}\n\n")
                 append("OBD log (last commands > and replies <):\n${RelayState.obdLog.ifEmpty { "-" }}")
             }
             handler.postDelayed(this, 500)
@@ -173,6 +174,17 @@ class MainActivity : Activity() {
         add(Button(this).apply {
             text = "Test navigation (30 s simulated route)"
             setOnClickListener { runTestRoute() }
+        })
+
+        // ---- Weather ----
+        add(TextView(this).apply {
+            text = "\nWeather (Open-Meteo, approximate location only)"
+            textSize = 16f
+        })
+        add(CheckBox(this).apply {
+            text = "Fetch weather for the gauge's weather screen"
+            isChecked = prefs().getBoolean("weather", true)
+            setOnCheckedChangeListener { _, on -> prefs().edit().putBoolean("weather", on).apply() }
         })
 
         status = TextView(this).apply {

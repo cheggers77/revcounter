@@ -17,6 +17,7 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.location.LocationListener
 import android.location.LocationManager
+import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -35,6 +36,7 @@ object RelayState {
     @Volatile var lastAlert = ""
     @Volatile var navDebug = ""
     @Volatile var obdLog = ""
+    @Volatile var weather = "not started"
     @Volatile var running = false
 }
 
@@ -67,12 +69,62 @@ class RelayService : Service() {
     @Volatile private var gpsKmhExact = 0.0   // unrounded, for the gear estimator
     @Volatile private var gpsAt = 0L
     private var locationManager: LocationManager? = null
+    @Volatile private var lastLat = Double.NaN
+    @Volatile private var lastLon = Double.NaN
     private val gpsListener = LocationListener { loc ->
+        lastLat = loc.latitude
+        lastLon = loc.longitude
         if (loc.hasSpeed()) {
             val mps = if (loc.speed < GPS_STILL_MPS) 0f else loc.speed
             gpsKmh = (mps * 3.6f).roundToInt()
             gpsKmhExact = mps * 3.6
             gpsAt = System.currentTimeMillis()
+        }
+    }
+
+    // ---- weather ------------------------------------------------------------------------
+
+    private var weatherThread: Thread? = null
+
+    /** Where we are: the latest GPS fix, else the phone's last known location. */
+    @SuppressLint("MissingPermission")
+    private fun currentLocation(): Pair<Double, Double>? {
+        if (!lastLat.isNaN()) return lastLat to lastLon
+        if (!hasLocationPermission()) return null
+        val lm = getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        for (p in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, LocationManager.PASSIVE_PROVIDER)) {
+            val l = try { lm.getLastKnownLocation(p) } catch (_: Exception) { null } ?: continue
+            return l.latitude to l.longitude
+        }
+        return null
+    }
+
+    /** Fetches the forecast every 10 minutes (retrying after a minute if it fails). */
+    private fun weatherLoop() {
+        while (run) {
+            if (!getSharedPreferences("revrelay", Context.MODE_PRIVATE).getBoolean("weather", true)) {
+                RelayState.weather = "off"
+                WeatherBus.update(null)
+                sleepQuiet(30_000)
+                continue
+            }
+            val loc = currentLocation()
+            if (loc == null) {
+                RelayState.weather = "waiting for a location (location permission + phone location on)"
+                sleepQuiet(30_000)
+                continue
+            }
+            val next = try {
+                val w = WeatherClient.fetch(loc.first, loc.second)
+                WeatherBus.update(w)
+                RelayState.weather = "updated " +
+                    java.text.SimpleDateFormat("HH:mm", Locale.UK).format(java.util.Date()) + ": " + w.summary()
+                10 * 60_000L
+            } catch (e: Exception) {
+                RelayState.weather = "fetch failed (${e.message ?: e.javaClass.simpleName}), retrying in 1 min"
+                60_000L
+            }
+            sleepQuiet(next)
         }
     }
 
@@ -211,6 +263,10 @@ class RelayService : Service() {
             it.isDaemon = true
             it.start()
         }
+        weatherThread = Thread({ weatherLoop() }, "weather").also {
+            it.isDaemon = true
+            it.start()
+        }
         return START_NOT_STICKY
     }
 
@@ -222,6 +278,7 @@ class RelayService : Service() {
         RelayState.esp = "Stopped"
         obdThread?.interrupt()
         espThread?.interrupt()
+        weatherThread?.interrupt()
         stopGps()
         // Keep what was learned this ride. (A reset-only start has already saved.)
         if (wasRunning && !demo) saveGears()
@@ -437,6 +494,8 @@ class RelayService : Service() {
         var lastTimeOnly = 0L
         var sentNavVersion = -1
         var lastNavSend = 0L
+        var sentWeatherVersion = -1
+        var lastWeatherSend = 0L
         while (run) {
             if (!link.connected) {
                 RelayState.esp = "Searching for gauge..."
@@ -447,6 +506,7 @@ class RelayService : Service() {
                 RelayState.esp = "Connected to gauge (MTU ${link.mtu})"
                 lastTimeOnly = 0L     // set the gauge clock straight away
                 sentNavVersion = -1   // and re-send the current route
+                sentWeatherVersion = -1  // and the weather
             }
             val now = System.currentTimeMillis()
             val fresh = now - latestAt < STALE_MS
@@ -460,6 +520,10 @@ class RelayService : Service() {
             val alert = AlertBus.take()
             val (navVersion, nav) = NavBus.snapshot()
             val navDue = navVersion != sentNavVersion || (nav != null && now - lastNavSend >= 2000)
+            // Weather: when it changes, and once a minute (so its age stays right on the gauge).
+            val (weatherVersion, weather) = WeatherBus.snapshot()
+            val weatherDue = weather != null &&
+                (weatherVersion != sentWeatherVersion || now - lastWeatherSend >= 60_000)
             val ok = when {
                 alert != null -> {
                     RelayState.lastAlert = when (alert.type) {
@@ -474,6 +538,11 @@ class RelayService : Service() {
                     sentNavVersion = navVersion
                     lastNavSend = now
                     link.sendNav(nav)
+                }
+                weatherDue -> {
+                    sentWeatherVersion = weatherVersion
+                    lastWeatherSend = now
+                    link.sendWeather(weather)
                 }
                 fresh -> link.send(latestRpm, speed, gear = gear)
                 now - lastTimeOnly >= 1000 -> {

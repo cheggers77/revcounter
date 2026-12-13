@@ -15,6 +15,9 @@
 #define NAV_POPUP_M     400   // show the turn pop-up on other screens within this distance (~0.25 mi)
 #define NAV_TIMEOUT_MS 10000  // no nav update for this long => treat the route as ended
 
+// ---- Weather ----
+#define WEATHER_MAX_AGE_MIN 120  // forecast older than this is not shown ("NO WEATHER")
+
 // ---- BLE ----
 #define BLE_DEVICE_NAME "RevCounter"
 // Must match android/.../Uuids.kt

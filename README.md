@@ -41,7 +41,7 @@ Tunables are in `firmware/src/config.h`: `MAX_RPM`, `SHIFT_RPM`, `REDLINE_RPM`, 
 The defaults (8000 / 5000 / 6000) are guesses. Check your bike's real redline.
 
 Screens (BOOT button, short press cycles): speed and revs (speed in the middle of the RPM
-arc), revs only, retro, speed only, navigation. Speed is shown in mph.
+arc), revs only, retro, speed only, weather, navigation. Speed is shown in mph.
 
 Retro screen: a classic analogue rev counter. Black face with cream serif numerals 0-8,
 ticks every 250 rpm, a red zone printed on the dial from the redline, a red-orange needle
@@ -96,6 +96,19 @@ If your adapter is a BLE model, Auto-detect uses BLE. If it is Classic, it uses 
 type is unknown, it tries SPP then BLE. BLE adapters are discovered generically (first
 service with a notify and a write characteristic), which works for common FFF0/FFE0/18F0
 layouts but is untested against your exact adapter.
+
+## Weather screen
+
+The app fetches the forecast for your location every 10 minutes from
+[Open-Meteo](https://open-meteo.com/) (free, no account or API key) and sends it to the gauge
+once a minute. Only an approximate location is sent to Open-Meteo: latitude/longitude rounded
+to 2 decimals (about 1 km). The phone needs internet and location.
+
+The screen shows: the condition and a drawn icon (sun / moon, cloud, rain, drizzle, snow, fog,
+thunder), the temperature in C, feels-like and wind/gusts in mph, a rain line ("RAIN IN 25
+MIN", "RAINING NOW", "60% RAIN NEXT 3H" or "DRY NEXT 3H"), today's high/low, and "ICE RISK"
+at 3 C or below. If the phone goes away the last forecast stays, with "Updated N min ago"
+after 30 minutes, and is dropped after 2 hours. Turn it off in the app with "Fetch weather".
 
 ## Navigation (Google Maps)
 
