@@ -189,6 +189,31 @@ class EspLink(private val ctx: Context) {
         return write(g, ch, bytes)
     }
 
+    /**
+     * Sends a trip message (see firmware/src/rpm_link.h): 0xFC 0xFF marker, distance in
+     * hundredths of a mile (uint24), ride and moving time in minutes (uint16 each), max mph,
+     * flags (bit0 = trip started). 12 bytes.
+     */
+    fun sendTrip(trip: TripComputer?, now: Long): Boolean {
+        val g = gatt ?: return false
+        val ch = rpmChar ?: return false
+        if (!connected || trip == null) return false
+        val t = trip.snapshot(now)
+        val d = (t.miles * 100).toLong().coerceIn(0, 0xFFFFFF).toInt()
+        val ride = t.rideMin.coerceIn(0, 0xFFFF)
+        val moving = t.movingMin.coerceIn(0, 0xFFFF)
+        val bytes = byteArrayOf(
+            0xFC.toByte(), 0xFF.toByte(),
+            (d and 0xFF).toByte(), ((d shr 8) and 0xFF).toByte(), ((d shr 16) and 0xFF).toByte(),
+            (ride and 0xFF).toByte(), ((ride shr 8) and 0xFF).toByte(),
+            (moving and 0xFF).toByte(), ((moving shr 8) and 0xFF).toByte(),
+            t.maxMph.coerceIn(0, 255).toByte(),
+            (if (t.started) 1 else 0).toByte(),
+            0,
+        )
+        return write(g, ch, bytes)
+    }
+
     private fun write(g: BluetoothGatt, ch: BluetoothGattCharacteristic, bytes: ByteArray): Boolean {
         val type = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
         return if (Build.VERSION.SDK_INT >= 33) {

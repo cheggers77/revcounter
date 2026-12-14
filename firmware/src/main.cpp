@@ -129,7 +129,13 @@ void loop() {
   const uint32_t weatherAge = weather.ageMin + (now - weatherRxMs) / 60000;
   const bool weatherOk = weather.valid && weatherRxMs != 0 && weatherAge <= WEATHER_MAX_AGE_MIN;
 
+  // Trip: the phone keeps the real values; show the last ones received.
+  static TripInfo trip;
+  static bool haveTrip = false;
+  if (RpmLink::takeTrip(trip)) haveTrip = true;
+
   GaugeFrame f;
+  f.trip = haveTrip ? &trip : nullptr;
   f.weather = weatherOk ? &weather : nullptr;
   f.weatherAgeMin = weatherOk ? weatherAge : 0;
   f.rpm = shownRpm;

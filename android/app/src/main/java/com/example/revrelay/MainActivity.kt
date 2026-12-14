@@ -59,7 +59,8 @@ class MainActivity : Activity() {
                 append("Notification access: $access\n")
                 append("Last alert: ${RelayState.lastAlert.ifEmpty { "-" }}\n")
                 append("Nav debug: ${RelayState.navDebug.ifEmpty { "- (start Google Maps navigation)" }}\n")
-                append("Weather: ${RelayState.weather}\n\n")
+                append("Weather: ${RelayState.weather}\n")
+                append("Trip: ${RelayState.trip}\n\n")
                 append("OBD log (last commands > and replies <):\n${RelayState.obdLog.ifEmpty { "-" }}")
             }
             handler.postDelayed(this, 500)
@@ -115,6 +116,15 @@ class MainActivity : Activity() {
             }
         })
 
+        add(Button(this).apply {
+            text = "Reset trip (distance, time, max speed)"
+            setOnClickListener {
+                startService(
+                    Intent(this@MainActivity, RelayService::class.java)
+                        .setAction(RelayService.ACTION_RESET_TRIP)
+                )
+            }
+        })
         add(Button(this).apply {
             text = "Reset gear learning (after a sprocket or tyre change)"
             setOnClickListener {

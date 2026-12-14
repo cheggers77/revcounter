@@ -41,7 +41,7 @@ Tunables are in `firmware/src/config.h`: `MAX_RPM`, `SHIFT_RPM`, `REDLINE_RPM`, 
 The defaults (8000 / 5000 / 6000) are guesses. Check your bike's real redline.
 
 Screens (BOOT button, short press cycles): speed and revs (speed in the middle of the RPM
-arc), revs only, retro, speed only, weather, navigation. Speed is shown in mph.
+arc), revs only, retro, speed only, trip, weather, navigation. Speed is shown in mph.
 
 Retro screen: a classic analogue rev counter. Black face with cream serif numerals 0-8,
 ticks every 250 rpm, a red zone printed on the dial from the redline, a red-orange needle
@@ -96,6 +96,17 @@ If your adapter is a BLE model, Auto-detect uses BLE. If it is Classic, it uses 
 type is unknown, it tries SPP then BLE. BLE adapters are discovered generically (first
 service with a notify and a write characteristic), which works for common FFF0/FFE0/18F0
 layouts but is untested against your exact adapter.
+
+## Trip screen
+
+Distance (miles, one decimal), ride time (from the first movement of the trip), max speed
+(mph) and moving time. Worked out on the phone from the same speed the gauge shows (bike OBD,
+else phone GPS) and saved, so a trip survives the app restarting; it keeps counting even while
+the gauge is not connected. Max speed only counts a speed seen on two readings in a row, so a
+single GPS glitch cannot set it. Demo mode does not add to the trip.
+
+A new trip starts with "Reset trip" in the app, or automatically when the relay is started
+after more than 2 hours without riding.
 
 ## Weather screen
 

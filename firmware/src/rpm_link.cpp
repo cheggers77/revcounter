@@ -31,6 +31,9 @@ uint32_t g_navSeq = 0;
 WeatherInfo g_weather;
 uint32_t g_weatherSeq = 0;
 
+TripInfo g_trip;
+uint32_t g_tripSeq = 0;
+
 // Copies up to maxLen printable ASCII bytes from v[start..] into out (NUL-terminated).
 // Stops at the first NUL (fields are NUL-padded).
 template <typename T>
@@ -58,6 +61,22 @@ class RpmCb : public BLECharacteristicCallbacks {
     // length() and operator[] work for both.
     auto v = c->getValue();
     const uint32_t now = millis();
+
+    // Trip message: bytes 0-1 = 0xFFFC marker (see rpm_link.h).
+    if (v.length() >= 11 && (uint8_t)v[0] == 0xFC && (uint8_t)v[1] == 0xFF) {
+      TripInfo t;
+      t.centiMiles = (uint32_t)(uint8_t)v[2] | ((uint32_t)(uint8_t)v[3] << 8) |
+                     ((uint32_t)(uint8_t)v[4] << 16);
+      t.rideMin = (uint16_t)((uint8_t)v[5] | ((uint8_t)v[6] << 8));
+      t.movingMin = (uint16_t)((uint8_t)v[7] | ((uint8_t)v[8] << 8));
+      t.maxMph = (uint8_t)v[9];
+      t.started = ((uint8_t)v[10] & 1) != 0;
+      portENTER_CRITICAL(&g_navMux);
+      g_trip = t;
+      g_tripSeq++;
+      portEXIT_CRITICAL(&g_navMux);
+      return;
+    }
 
     // Weather message: bytes 0-1 = 0xFFFD marker (see rpm_link.h).
     if (v.length() >= 14 && (uint8_t)v[0] == 0xFD && (uint8_t)v[1] == 0xFF) {
@@ -174,6 +193,19 @@ uint16_t rpm() { return g_rpm; }
 int speedKmh() { return g_speedKmh; }
 uint8_t gear() { return g_gear; }
 uint32_t lastUpdateMs() { return g_lastMs; }
+
+bool takeTrip(TripInfo &out) {
+  static uint32_t seen = 0;
+  bool fresh = false;
+  portENTER_CRITICAL(&g_navMux);
+  if (g_tripSeq != seen) {
+    seen = g_tripSeq;
+    out = g_trip;
+    fresh = true;
+  }
+  portEXIT_CRITICAL(&g_navMux);
+  return fresh;
+}
 
 bool takeWeather(WeatherInfo &out) {
   static uint32_t seen = 0;

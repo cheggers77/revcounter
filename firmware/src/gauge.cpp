@@ -458,6 +458,45 @@ void drawWeatherScreen(const GaugeFrame &f) {
   }
 }
 
+// ---- trip screen --------------------------------------------------------------------
+
+void hoursMinutes(char *buf, size_t n, uint16_t min) {
+  snprintf(buf, n, "%u:%02u", (unsigned)(min / 60), (unsigned)(min % 60));
+}
+
+void drawTripScreen(const GaugeFrame &f) {
+  centerText("TRIP", CX, CY - 178, 3, C_TICK);
+  if (f.trip == nullptr) {
+    centerText("NO TRIP DATA", CX, CY - 20, 3, C_IDLE);
+    centerText("Start the phone app", CX, CY + 20, 2, C_TICK);
+    return;
+  }
+  const TripInfo &t = *f.trip;
+  char s[16];
+
+  // Distance, big, in miles with one decimal.
+  snprintf(s, sizeof(s), "%lu.%lu", (unsigned long)(t.centiMiles / 100),
+           (unsigned long)((t.centiMiles % 100) / 10));
+  centerText(s, CX, CY - 100, 8, C_NORMAL);
+  centerText("MILES", CX, CY - 45, 2, C_TICK);
+
+  // Two columns: ride time | max speed.
+  cv->drawFastVLine(CX, CY - 5, 75, C_DIM);
+  centerText("RIDE TIME", CX - 95, CY + 5, 2, C_TICK);
+  hoursMinutes(s, sizeof(s), t.rideMin);
+  centerText(s, CX - 95, CY + 45, 5, C_NORMAL);
+  centerText("MAX MPH", CX + 95, CY + 5, 2, C_TICK);
+  snprintf(s, sizeof(s), "%u", (unsigned)t.maxMph);
+  centerText(s, CX + 95, CY + 45, 5, C_NORMAL);
+
+  // Moving time, so stops at lights or the cafe do not hide how long you actually rode.
+  char line[32];
+  hoursMinutes(s, sizeof(s), t.movingMin);
+  snprintf(line, sizeof(line), "Moving %s", s);
+  centerText(line, CX, CY + 108, 3, C_TICK);
+  if (!t.started) centerText("starts when you ride", CX, CY + 145, 2, C_IDLE);
+}
+
 // ---- retro analogue rev counter --------------------------------------------------------
 
 constexpr int R_FACE = 220;  // inside the bezel
@@ -642,6 +681,9 @@ void gaugeDraw(const GaugeFrame &f) {
     }
     case GaugeScreen::Retro:
       drawRetro(f, rpm, live, ringOn, ringCol);
+      break;
+    case GaugeScreen::Trip:
+      drawTripScreen(f);
       break;
     case GaugeScreen::Weather:
       drawWeatherScreen(f);

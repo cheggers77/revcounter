@@ -2,6 +2,7 @@
 #include <Arduino.h>
 
 #include "nav.h"
+#include "trip.h"
 #include "weather.h"
 
 enum class GaugeState : uint8_t {
@@ -17,6 +18,7 @@ enum class GaugeScreen : uint8_t {
   RevsOnly,
   Retro,         // classic analogue needle rev counter
   SpeedOnly,
+  Trip,          // distance, ride time, max speed
   Weather,       // forecast from the phone
   Nav,           // turn-by-turn from Google Maps
   Count
@@ -36,6 +38,7 @@ struct GaugeFrame {
   const NavInfo *nav = nullptr;     // active route, or nullptr for none
   const WeatherInfo *weather = nullptr;  // latest forecast, or nullptr if none / too old
   uint16_t weatherAgeMin = 0;       // how old that forecast is now
+  const TripInfo *trip = nullptr;   // trip computer values, or nullptr if none received yet
   bool navPopup = false;            // show a turn pop-up over a non-Nav screen
 };
 

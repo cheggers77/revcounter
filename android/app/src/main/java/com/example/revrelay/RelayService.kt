@@ -37,6 +37,7 @@ object RelayState {
     @Volatile var navDebug = ""
     @Volatile var obdLog = ""
     @Volatile var weather = "not started"
+    @Volatile var trip = "-"
     @Volatile var running = false
 }
 
@@ -51,6 +52,7 @@ class RelayService : Service() {
         const val ACTION_START = "com.example.revrelay.START"
         const val ACTION_STOP = "com.example.revrelay.STOP"
         const val ACTION_RESET_GEARS = "com.example.revrelay.RESET_GEARS"
+        const val ACTION_RESET_TRIP = "com.example.revrelay.RESET_TRIP"
         const val EXTRA_ADDR = "addr"
         const val EXTRA_MODE = "mode"   // "auto" | "spp" | "ble"
         const val EXTRA_DEMO = "demo"
@@ -179,6 +181,38 @@ class RelayService : Service() {
         }
     }
 
+    // ---- trip computer ------------------------------------------------------------------
+
+    private var trip: TripComputer? = null
+    private var tripThread: Thread? = null
+
+    /** Same choice of speed as the gauge (bike first, then GPS), unrounded, or null. */
+    private fun exactSpeedKmh(now: Long): Double? = when {
+        now - latestSpeedAt < SPEED_STALE_MS -> latestSpeedKmh.toDouble()
+        now - gpsAt < GPS_STALE_MS -> gpsKmhExact
+        else -> null
+    }
+
+    /**
+     * Runs on its own so the trip keeps counting even while the gauge is not connected.
+     * Not in demo mode: fake speeds would add fake miles.
+     */
+    private fun tripLoop() {
+        val t = trip ?: return
+        var lastSave = 0L
+        while (run) {
+            val now = System.currentTimeMillis()
+            if (!demo) t.update(now, exactSpeedKmh(now))
+            RelayState.trip = t.summary(now)
+            if (now - lastSave > 30_000) {
+                lastSave = now
+                t.save()
+            }
+            sleepQuiet(200)
+        }
+        t.save()
+    }
+
     /** Called from the app's "Reset gear learning" button. */
     fun resetGears() {
         gearEstimator.reset()
@@ -235,6 +269,13 @@ class RelayService : Service() {
             if (!run) stopSelf()
             return START_NOT_STICKY
         }
+        if (intent?.action == ACTION_RESET_TRIP) {
+            // If the relay is running, reset the live trip; otherwise just clear the saved one.
+            (trip ?: TripComputer(getSharedPreferences("revrelay", Context.MODE_PRIVATE))).reset()
+            RelayState.trip = "reset"
+            if (!run) stopSelf()
+            return START_NOT_STICKY
+        }
         if (run) return START_NOT_STICKY
 
         startInForeground()
@@ -253,6 +294,9 @@ class RelayService : Service() {
         RelayState.obdSpeed = "not checked yet"
         this.demo = demo
         loadGears()
+        trip = TripComputer(getSharedPreferences("revrelay", Context.MODE_PRIVATE)).also {
+            if (it.newTripIfIdle(System.currentTimeMillis())) RelayState.trip = "new trip started"
+        }
         startGps()
 
         obdThread = Thread({ if (demo) demoLoop() else obdLoop(addr, mode) }, "obd").also {
@@ -264,6 +308,10 @@ class RelayService : Service() {
             it.start()
         }
         weatherThread = Thread({ weatherLoop() }, "weather").also {
+            it.isDaemon = true
+            it.start()
+        }
+        tripThread = Thread({ tripLoop() }, "trip").also {
             it.isDaemon = true
             it.start()
         }
@@ -279,6 +327,8 @@ class RelayService : Service() {
         obdThread?.interrupt()
         espThread?.interrupt()
         weatherThread?.interrupt()
+        tripThread?.interrupt()
+        if (wasRunning) trip?.save()
         stopGps()
         // Keep what was learned this ride. (A reset-only start has already saved.)
         if (wasRunning && !demo) saveGears()
@@ -496,6 +546,7 @@ class RelayService : Service() {
         var lastNavSend = 0L
         var sentWeatherVersion = -1
         var lastWeatherSend = 0L
+        var lastTripSend = 0L
         while (run) {
             if (!link.connected) {
                 RelayState.esp = "Searching for gauge..."
@@ -524,6 +575,8 @@ class RelayService : Service() {
             val (weatherVersion, weather) = WeatherBus.snapshot()
             val weatherDue = weather != null &&
                 (weatherVersion != sentWeatherVersion || now - lastWeatherSend >= 60_000)
+            // Trip: every 3 s is plenty for distance in tenths of a mile and time in minutes.
+            val tripDue = trip != null && now - lastTripSend >= 3000
             val ok = when {
                 alert != null -> {
                     RelayState.lastAlert = when (alert.type) {
@@ -538,6 +591,10 @@ class RelayService : Service() {
                     sentNavVersion = navVersion
                     lastNavSend = now
                     link.sendNav(nav)
+                }
+                tripDue -> {
+                    lastTripSend = now
+                    link.sendTrip(trip, now)
                 }
                 weatherDue -> {
                     sentWeatherVersion = weatherVersion
