@@ -98,9 +98,40 @@ class ElmRpmReader(private val t: ObdTransport, private val log: (String) -> Uni
         return parseSpeed(reply)
     }
 
+    /** Returns engine coolant temperature in °C (PID 05), or null if the bike did not answer. */
+    fun readCoolantC(): Int? {
+        val reply = cmd("0105", 4000) ?: return null
+        return parseCoolant(reply)
+    }
+
+    /** Returns control module voltage in volts (PID 42), or null if the bike did not answer. */
+    fun readVoltage(): Double? {
+        val reply = cmd("0142", 4000) ?: return null
+        return parseVoltage(reply)
+    }
+
     companion object {
         /** One-line version of a reply for the log: no CR/LF runs. */
         fun clean(s: String) = s.replace(Regex("[\\r\\n]+"), " ").trim().take(60)
+
+        /** PID 05: one byte, degrees C = A - 40. */
+        fun parseCoolant(reply: String): Int? {
+            val s = reply.uppercase().filter { it.isLetterOrDigit() }
+            val i = s.indexOf("4105")
+            if (i < 0 || s.length < i + 6) return null
+            val a = s.substring(i + 4, i + 6).toIntOrNull(16) ?: return null
+            return a - 40
+        }
+
+        /** PID 42: two bytes, volts = (A * 256 + B) / 1000. */
+        fun parseVoltage(reply: String): Double? {
+            val s = reply.uppercase().filter { it.isLetterOrDigit() }
+            val i = s.indexOf("4142")
+            if (i < 0 || s.length < i + 8) return null
+            val a = s.substring(i + 4, i + 6).toIntOrNull(16) ?: return null
+            val b = s.substring(i + 6, i + 8).toIntOrNull(16) ?: return null
+            return (a * 256 + b) / 1000.0
+        }
 
         fun parseSpeed(reply: String): Int? {
             val s = reply.uppercase().filter { it.isLetterOrDigit() }

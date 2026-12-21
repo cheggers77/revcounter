@@ -6,6 +6,7 @@
 #include "pin_config.h"
 #include "nav.h"
 #include "rpm_link.h"
+#include "touch.h"
 
 static bool demoMode = false;
 static GaugeScreen screen = GaugeScreen::SpeedAndRevs;
@@ -42,14 +43,28 @@ void setup() {
   if (!gaugeBegin()) {
     Serial.println("Display init failed");
   }
-  Clock::begin();
+  Clock::begin();  // also starts the I2C bus that touch uses
+  Touch::begin();
   RpmLink::begin();
-  Serial.println("Rev counter ready. BOOT: short = next screen, long = demo mode.");
+  Serial.println("Rev counter ready. BOOT: short = next screen, long = demo mode. "
+                 "Touch: tap right half = next, left half = previous.");
 }
 
 void loop() {
   uint32_t now = millis();
   handleButton(now);
+
+  const uint8_t screenCount = (uint8_t)GaugeScreen::Count;
+  switch (Touch::poll(now)) {
+    case Touch::Event::Next:
+      screen = (GaugeScreen)(((uint8_t)screen + 1) % screenCount);
+      break;
+    case Touch::Event::Prev:
+      screen = (GaugeScreen)(((uint8_t)screen + screenCount - 1) % screenCount);
+      break;
+    default:
+      break;
+  }
 
   if (now - lastFrame < FRAME_MS) {
     delay(1);
@@ -134,7 +149,57 @@ void loop() {
   static bool haveTrip = false;
   if (RpmLink::takeTrip(trip)) haveTrip = true;
 
+  // Engine status: coolant and battery from the phone. Values older than ENGINE_TIMEOUT_MS
+  // are dropped. Demo mode fakes a warm-up (25 -> 95 C over 70 s, then repeats).
+  static EngineInfo engine;
+  static uint32_t engineRxMs = 0;
+  if (RpmLink::takeEngine(engine)) engineRxMs = now;
+  EngineInfo demoEngine;
+  const EngineInfo *eng = nullptr;
+  if (state == GaugeState::Demo) {
+    demoEngine.coolantValid = true;
+    const int demoSec = (int)((now / 1000) % 100);
+    demoEngine.coolantC = 25 + (demoSec < 70 ? demoSec : 70);
+    demoEngine.voltsValid = true;
+    demoEngine.decivolts = 139;
+    eng = &demoEngine;
+  } else if (engineRxMs != 0 && now - engineRxMs < ENGINE_TIMEOUT_MS) {
+    eng = &engine;
+  }
+
+  static bool engHot = false, engSeenCold = false;
+  static uint32_t lowVSince = 0, warmedUntil = 0;
+  EngineWarn engWarn = EngineWarn::None;
+  if (eng != nullptr && eng->coolantValid) {
+    if (eng->coolantC >= ENGINE_HOT_C) engHot = true;
+    else if (eng->coolantC < ENGINE_HOT_CLEAR_C) engHot = false;
+    if (eng->coolantC < ENGINE_WARM_C) {
+      engSeenCold = true;
+    } else if (engSeenCold) {
+      // Crossed the warm-up temperature while we were watching: announce it once. (A bike
+      // that is already warm when the app connects does not trigger it.)
+      engSeenCold = false;
+      warmedUntil = now + ENGINE_WARMED_MS;
+    }
+  } else {
+    engHot = false;
+  }
+  // Low voltage only counts with the engine running, and must last a few seconds so the
+  // dip while starting does not trigger it.
+  const bool running = (state == GaugeState::Live || state == GaugeState::Demo) &&
+                       shownRpm >= ENGINE_RUNNING_RPM;
+  if (eng != nullptr && eng->voltsValid && running && eng->decivolts < ENGINE_LOW_DECIVOLTS) {
+    if (lowVSince == 0) lowVSince = now;
+  } else {
+    lowVSince = 0;
+  }
+  if (engHot) engWarn = EngineWarn::Overheat;
+  else if (lowVSince != 0 && now - lowVSince >= ENGINE_LOWV_HOLD_MS) engWarn = EngineWarn::LowVoltage;
+
   GaugeFrame f;
+  f.engine = eng;
+  f.engineWarn = engWarn;
+  f.warmedUp = (int32_t)(warmedUntil - now) > 0;
   f.trip = haveTrip ? &trip : nullptr;
   f.weather = weatherOk ? &weather : nullptr;
   f.weatherAgeMin = weatherOk ? weatherAge : 0;

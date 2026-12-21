@@ -16,3 +16,7 @@
 // Shared onboard I2C bus (RTC PCF85063 at 0x51, touch, PMIC, IMU, ...)
 #define IIC_SDA 15
 #define IIC_SCL 14
+
+// CST9217 touch controller (I2C address 0x5A, from the board's HARDWARE_REFERENCE.md)
+#define TP_INT   11
+#define TP_RESET 40

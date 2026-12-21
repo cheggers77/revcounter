@@ -65,6 +65,9 @@ class RelayService : Service() {
         private const val GPS_STILL_MPS = 1.0f      // below ~2 mph, GPS speed is mostly noise
         private const val OBD_MIN_INTERVAL_MS = 120L   // at most ~8 OBD requests per second
         private const val RECONNECT_PAUSE_MS = 3000L   // let a struggling adapter recover
+        private const val ENGINE_POLL_CYCLES = 40      // coolant and voltage: once per this many RPM cycles
+        private const val ENGINE_STALE_MS = 20_000L    // older than this is not sent to the gauge
+        private const val ENGINE_SEND_MS = 3000L
     }
 
     @Volatile private var gpsKmh = -1
@@ -254,6 +257,10 @@ class RelayService : Service() {
     @Volatile private var latestAt = 0L
     @Volatile private var latestSpeedKmh = -1
     @Volatile private var latestSpeedAt = 0L
+    @Volatile private var latestCoolantC: Int? = null
+    @Volatile private var latestCoolantAt = 0L
+    @Volatile private var latestVolts: Double? = null
+    @Volatile private var latestVoltsAt = 0L
     private var obdThread: Thread? = null
     private var espThread: Thread? = null
 
@@ -289,6 +296,8 @@ class RelayService : Service() {
         RelayState.speedKmh = -1
         latestSpeedKmh = -1
         latestSpeedAt = 0L
+        latestCoolantC = null
+        latestVolts = null
         gpsKmh = -1
         gpsAt = 0L
         RelayState.obdSpeed = "not checked yet"
@@ -338,10 +347,10 @@ class RelayService : Service() {
     private fun startInForeground() {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.createNotificationChannel(
-            NotificationChannel(CHANNEL, "Rev relay", NotificationManager.IMPORTANCE_LOW)
+            NotificationChannel(CHANNEL, "BikeStat Relay", NotificationManager.IMPORTANCE_LOW)
         )
         val n: Notification = Notification.Builder(this, CHANNEL)
-            .setContentTitle("Rev Relay running")
+            .setContentTitle("BikeStat Relay running")
             .setContentText("Sending RPM to the gauge")
             .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
             .setOngoing(true)
@@ -367,6 +376,16 @@ class RelayService : Service() {
     private fun publishSpeed(kmh: Int) {
         latestSpeedKmh = kmh
         latestSpeedAt = System.currentTimeMillis()
+    }
+
+    private fun publishCoolant(c: Int) {
+        latestCoolantC = c
+        latestCoolantAt = System.currentTimeMillis()
+    }
+
+    private fun publishVolts(v: Double) {
+        latestVolts = v
+        latestVoltsAt = System.currentTimeMillis()
     }
 
     /** Bike speed if it is fresh, else phone GPS speed if fresh, else -1 (shown as ---). */
@@ -439,6 +458,10 @@ class RelayService : Service() {
             var cycle = 0
             var speedFails = 0
             var speedSeen = false
+            var coolantFails = 0
+            var coolantSeen = false
+            var voltFails = 0
+            var voltSeen = false
             var lastRequest = 0L
             var adapterHung = false
             while (run && !adapterHung) {
@@ -487,6 +510,33 @@ class RelayService : Service() {
                         RelayState.obdSpeed = "not supported by the bike, using GPS"
                     }
                 }
+                // Coolant temperature and battery voltage change slowly: ask for each only once
+                // every ENGINE_POLL_CYCLES cycles (about every 6 s), so RPM stays fast. Like
+                // speed, if the bike never answers we stop asking.
+                if (cycle % ENGINE_POLL_CYCLES == 1 && (coolantSeen || coolantFails < OBD_SPEED_MAX_FAILS)) {
+                    sleepQuiet(OBD_MIN_INTERVAL_MS)
+                    lastRequest = System.currentTimeMillis()
+                    val c = elm.readCoolantC()
+                    if (c != null) {
+                        coolantSeen = true
+                        coolantFails = 0
+                        publishCoolant(c)
+                    } else if (!coolantSeen) {
+                        coolantFails++
+                    }
+                }
+                if (cycle % ENGINE_POLL_CYCLES == 21 && (voltSeen || voltFails < OBD_SPEED_MAX_FAILS)) {
+                    sleepQuiet(OBD_MIN_INTERVAL_MS)
+                    lastRequest = System.currentTimeMillis()
+                    val v = elm.readVoltage()
+                    if (v != null) {
+                        voltSeen = true
+                        voltFails = 0
+                        publishVolts(v)
+                    } else if (!voltSeen) {
+                        voltFails++
+                    }
+                }
                 cycle++
             }
             transport.close()
@@ -533,6 +583,10 @@ class RelayService : Service() {
             val rpm = (4000 + 3800 * sin(2 * PI * t / 12.0 - PI / 2)).toInt()
             publish(rpm)
             publishSpeed(rpm * 120 / 8000)  // fake speed that follows the revs
+            // Fake warm-up: 25 C rising 1 C a second to 95 C, so the "warming up" and
+            // "warmed up" states can be seen on the bench. Battery steady at 13.9 V.
+            publishCoolant((25 + t).toInt().coerceAtMost(95))
+            publishVolts(13.9)
             sleepQuiet(100)
         }
     }
@@ -547,6 +601,7 @@ class RelayService : Service() {
         var sentWeatherVersion = -1
         var lastWeatherSend = 0L
         var lastTripSend = 0L
+        var lastEngineSend = 0L
         while (run) {
             if (!link.connected) {
                 RelayState.esp = "Searching for gauge..."
@@ -577,6 +632,10 @@ class RelayService : Service() {
                 (weatherVersion != sentWeatherVersion || now - lastWeatherSend >= 60_000)
             // Trip: every 3 s is plenty for distance in tenths of a mile and time in minutes.
             val tripDue = trip != null && now - lastTripSend >= 3000
+            // Engine status (coolant, battery): every 3 s while the bike has answered recently.
+            val coolant = latestCoolantC?.takeIf { now - latestCoolantAt < ENGINE_STALE_MS }
+            val volts = latestVolts?.takeIf { now - latestVoltsAt < ENGINE_STALE_MS }
+            val engineDue = (coolant != null || volts != null) && now - lastEngineSend >= ENGINE_SEND_MS
             val ok = when {
                 alert != null -> {
                     RelayState.lastAlert = when (alert.type) {
@@ -595,6 +654,10 @@ class RelayService : Service() {
                 tripDue -> {
                     lastTripSend = now
                     link.sendTrip(trip, now)
+                }
+                engineDue -> {
+                    lastEngineSend = now
+                    link.sendEngine(coolant, volts)
                 }
                 weatherDue -> {
                     sentWeatherVersion = weatherVersion

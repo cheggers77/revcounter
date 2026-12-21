@@ -275,7 +275,7 @@ class MainActivity : Activity() {
 
     /**
      * Asked for, but not required for Bluetooth: location gives GPS speed, notifications show
-     * the "Rev Relay running" notice. Refusing them must not hide the adapter list.
+     * the "BikeStat Relay running" notice. Refusing them must not hide the adapter list.
      */
     private fun optionalPermissions(): List<String> {
         val list = arrayListOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
@@ -319,7 +319,7 @@ class MainActivity : Activity() {
     private fun loadPaired() {
         if (!hasBtPermissions()) {
             adapterHint = "Bluetooth permission ('Nearby devices') not granted - allow it in " +
-                "Settings > Apps > Rev Relay > Permissions, then reopen the app."
+                "Settings > Apps > BikeStat Relay > Permissions, then reopen the app."
             return
         }
         val bonded = try { adapter()?.bondedDevices } catch (_: SecurityException) { null }

@@ -26,7 +26,8 @@
 
     <application
         android:allowBackup="false"
-        android:label="Rev Relay"
+        android:label="BikeStat Relay"
+        android:icon="@mipmap/ic_launcher"
         android:theme="@android:style/Theme.DeviceDefault.Light">
 
         <activity
@@ -47,7 +48,7 @@
         <service
             android:name=".AlertListener"
             android:exported="true"
-            android:label="Rev Relay message alerts"
+            android:label="BikeStat Relay message alerts"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
             <intent-filter>
                 <action android:name="android.service.notification.NotificationListenerService" />

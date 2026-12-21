@@ -3,13 +3,30 @@
 // ---- Gauge tuning (check these against your bike's manual) ----
 #define MAX_RPM      8000   // end of the scale
 #define SHIFT_RPM    5000   // arc turns amber, ring turns amber
-#define REDLINE_RPM  6000   // arc turns red, ring flashes red (engine limit is ~7000)
+#define REDLINE_RPM  6000   // arc turns red, ring flashes red (rev limiter is 7000)
 
 #define BRIGHTNESS   255    // 0..255, AMOLED brightness
 #define FRAME_MS     33     // ~30 fps
 #define DATA_TIMEOUT_MS 1500  // no RPM update for this long => "NO DATA"
 #define ALERT_SHOW_MS   5000  // how long a WhatsApp sender pop-up stays on screen
 #define ALERT_CALL_MS  20000  // max time a caller pop-up stays (cleared early when answered/ended)
+
+// ---- Touch (tap right half = next screen, left half = previous) ----
+#define TOUCH_SWAP_XY       0    // set to 1 if left/right comes out as up/down
+#define TOUCH_FLIP_X        0    // set to 1 if the right half goes backwards
+#define TOUCH_TAP_MAX_MS  600    // longer than this is a hold, not a tap
+#define TOUCH_TAP_SLOP     40    // pixels the finger may move and still be a tap
+#define TOUCH_DEBOUNCE_MS 250    // ignore taps closer together than this
+
+// ---- Engine status (coolant temperature and battery voltage) ----
+#define ENGINE_WARM_C          70    // below this: "warming up"; reaching it: "warmed up"
+#define ENGINE_HOT_C          110    // at or above: overheat warning
+#define ENGINE_HOT_CLEAR_C    105    // warning clears once it falls below this
+#define ENGINE_LOW_DECIVOLTS  125    // below 12.5 V with the engine running: low voltage warning
+#define ENGINE_RUNNING_RPM    900    // "engine running" for the voltage check
+#define ENGINE_LOWV_HOLD_MS  6000    // voltage must stay low this long (ignores the starter dip)
+#define ENGINE_TIMEOUT_MS   15000    // no engine update for this long => values not shown
+#define ENGINE_WARMED_MS     6000    // how long the "warmed up" pop-up stays
 
 // ---- Navigation ----
 #define NAV_POPUP_M     400   // show the turn pop-up on other screens within this distance (~0.25 mi)

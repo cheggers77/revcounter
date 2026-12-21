@@ -34,20 +34,22 @@ constexpr uint16_t rgb(uint8_t r, uint8_t g, uint8_t b) {
   return ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3);
 }
 constexpr uint16_t C_BLACK = 0x0000;
-constexpr uint16_t C_OFF = rgb(28, 28, 32);
-constexpr uint16_t C_NORMAL = rgb(240, 240, 240);
+// Palette chosen to stay readable in direct sunlight: greys are kept light, and the blues
+// (which look dull outdoors) are lifted towards cyan / light blue.
+constexpr uint16_t C_OFF = rgb(45, 45, 52);
+constexpr uint16_t C_NORMAL = rgb(245, 245, 245);
 constexpr uint16_t C_SHIFT = rgb(255, 170, 0);
-constexpr uint16_t C_RED = rgb(255, 40, 30);
-constexpr uint16_t C_IDLE = rgb(110, 110, 120);
-constexpr uint16_t C_TICK = rgb(150, 150, 160);
-constexpr uint16_t C_DIM = rgb(70, 70, 80);       // the road not taken, on nav arrows
-constexpr uint16_t C_ALERT = rgb(37, 211, 102);  // WhatsApp green
-constexpr uint16_t C_CALL = rgb(0, 160, 255);    // phone call blue
-constexpr uint16_t C_NAV = rgb(0, 200, 220);     // navigation teal
+constexpr uint16_t C_RED = rgb(255, 70, 50);
+constexpr uint16_t C_IDLE = rgb(165, 165, 175);
+constexpr uint16_t C_TICK = rgb(215, 215, 225);   // labels and secondary text
+constexpr uint16_t C_DIM = rgb(115, 115, 125);    // the road not taken, on nav arrows
+constexpr uint16_t C_ALERT = rgb(60, 235, 120);   // WhatsApp green
+constexpr uint16_t C_CALL = rgb(100, 205, 255);   // phone call blue
+constexpr uint16_t C_NAV = rgb(70, 235, 245);     // navigation teal
 
 // Retro screen palette: cream markings on black, red-orange needle, chrome bezel.
-constexpr uint16_t C_CREAM = rgb(235, 225, 195);
-constexpr uint16_t C_CREAM_DIM = rgb(120, 112, 92);
+constexpr uint16_t C_CREAM = rgb(240, 230, 200);
+constexpr uint16_t C_CREAM_DIM = rgb(175, 165, 135);
 constexpr uint16_t C_NEEDLE = rgb(235, 80, 35);
 constexpr uint16_t C_CHROME_HI = rgb(215, 215, 222);
 constexpr uint16_t C_CHROME_MID = rgb(140, 140, 148);
@@ -388,9 +390,9 @@ void drawNavPopup(const NavInfo &n) {
 
 // ---- weather screen -----------------------------------------------------------------
 
-constexpr uint16_t C_RAIN = rgb(70, 150, 255);
-constexpr uint16_t C_ICE = rgb(120, 220, 255);
-constexpr uint16_t C_GOOD = rgb(110, 200, 120);
+constexpr uint16_t C_RAIN = rgb(130, 195, 255);
+constexpr uint16_t C_ICE = rgb(150, 235, 255);
+constexpr uint16_t C_GOOD = rgb(110, 230, 130);
 
 // Meteocons icon (pre-blended onto black), centred on (cx, cy).
 void drawWeatherIcon(uint8_t code, bool isDay, int cx, int cy) {
@@ -495,6 +497,73 @@ void drawTripScreen(const GaugeFrame &f) {
   snprintf(line, sizeof(line), "Moving %s", s);
   centerText(line, CX, CY + 108, 3, C_TICK);
   if (!t.started) centerText("starts when you ride", CX, CY + 145, 2, C_IDLE);
+}
+
+// ---- engine status screen -------------------------------------------------------------
+
+// Coolant temperature with a warm-up message, and the battery voltage.
+void drawEngineScreen(const GaugeFrame &f) {
+  centerText("ENGINE", CX, CY - 178, 3, C_TICK);
+  const EngineInfo *e = f.engine;
+  if (e == nullptr || (!e->coolantValid && !e->voltsValid)) {
+    centerText("NO ENGINE DATA", CX, CY - 20, 3, C_IDLE);
+    centerText("Needs the bike connected", CX, CY + 20, 2, C_TICK);
+    return;
+  }
+
+  if (e->coolantValid) {
+    const int c = e->coolantC;
+    const bool hot = f.engineWarn == EngineWarn::Overheat || c >= ENGINE_HOT_C;
+    const bool warm = c >= ENGINE_WARM_C;
+    const uint16_t col = hot ? C_RED : warm ? C_GOOD : C_SHIFT;
+    centerText("COOLANT", CX, CY - 140, 3, C_TICK);
+    drawTemperature(c, CX, CY - 85, 9, col);
+    centerText(hot ? "OVERHEATING" : warm ? "WARMED UP" : "WARMING UP", CX, CY - 10, 4, col);
+    centerText(hot ? "Stop and let it cool" : warm ? "Ready to ride" : "Go easy on the revs",
+               CX, CY + 25, 3, C_TICK);
+
+    // Warm-up bar: fills from 20 C up to the warmed-up temperature.
+    const int bx = CX - 120, by = CY + 48, bw = 240, bh = 12;
+    float frac = (c - 20.0f) / (ENGINE_WARM_C - 20.0f);
+    if (frac < 0) frac = 0;
+    if (frac > 1) frac = 1;
+    cv->drawRect(bx, by, bw, bh, C_DIM);
+    cv->fillRect(bx + 2, by + 2, (int)((bw - 4) * frac), bh - 4, col);
+  } else {
+    centerText("COOLANT ---", CX, CY - 60, 4, C_IDLE);
+  }
+
+  char s[16];
+  const bool lowV = f.engineWarn == EngineWarn::LowVoltage;
+  centerText(lowV ? "LOW VOLTAGE" : "BATTERY", CX, CY + 88, 3, lowV ? C_RED : C_TICK);
+  if (e->voltsValid) {
+    snprintf(s, sizeof(s), "%u.%u V", (unsigned)(e->decivolts / 10), (unsigned)(e->decivolts % 10));
+    centerText(s, CX, CY + 125, 5, lowV ? C_RED : C_NORMAL);
+  } else {
+    centerText("--.- V", CX, CY + 125, 5, C_IDLE);
+  }
+}
+
+// Banner over the other screens when something is wrong. Overheat flashes.
+void drawEngineBanner(const GaugeFrame &f) {
+  if (f.engineWarn == EngineWarn::None) return;
+  const bool hot = f.engineWarn == EngineWarn::Overheat;
+  if (hot && ((f.nowMs / 400) % 2) == 1) return;  // flash
+  // Solid red with white text: much easier to see in sunlight than red on black.
+  const int bw = 300, bh = 50;
+  const int bx = CX - bw / 2, by = CY - 168;
+  cv->fillRoundRect(bx, by, bw, bh, 12, C_RED);
+  centerText(hot ? "OVERHEATING" : "LOW VOLTAGE", CX, by + bh / 2, 3, C_NORMAL);
+}
+
+void drawWarmedUpPopup() {
+  const int bw = 330, bh = 120;
+  const int bx = CX - bw / 2, by = CY - bh / 2 + 5;
+  cv->fillRoundRect(bx, by, bw, bh, 18, C_BLACK);
+  cv->drawRoundRect(bx, by, bw, bh, 18, C_GOOD);
+  cv->drawRoundRect(bx + 1, by + 1, bw - 2, bh - 2, 17, C_GOOD);
+  centerText("ENGINE", CX, by + 30, 2, C_GOOD);
+  centerText("WARMED UP", CX, by + 78, 4, C_NORMAL);
 }
 
 // ---- retro analogue rev counter --------------------------------------------------------
@@ -685,6 +754,9 @@ void gaugeDraw(const GaugeFrame &f) {
     case GaugeScreen::Trip:
       drawTripScreen(f);
       break;
+    case GaugeScreen::Engine:
+      drawEngineScreen(f);
+      break;
     case GaugeScreen::Weather:
       drawWeatherScreen(f);
       break;
@@ -700,6 +772,9 @@ void gaugeDraw(const GaugeFrame &f) {
     centerText(f.clockText, CX, CY + 180, 3, C_TICK);
   }
 
+  // Engine warning banner (the Engine screen shows warnings itself).
+  if (f.screen != GaugeScreen::Engine) drawEngineBanner(f);
+
   // Pop-ups over the middle of the screen. A message or call wins over a turn.
   if (f.alertText != nullptr) {
     const int bw = 330, bh = 120;
@@ -711,6 +786,8 @@ void gaugeDraw(const GaugeFrame &f) {
     centerText(f.alertText, CX, by + 78, 4, C_NORMAL);
   } else if (f.navPopup && f.nav != nullptr && f.screen != GaugeScreen::Nav) {
     drawNavPopup(*f.nav);
+  } else if (f.warmedUp && f.screen != GaugeScreen::Engine) {
+    drawWarmedUpPopup();
   }
 
   cv->flush();

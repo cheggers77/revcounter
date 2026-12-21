@@ -34,6 +34,9 @@ uint32_t g_weatherSeq = 0;
 TripInfo g_trip;
 uint32_t g_tripSeq = 0;
 
+EngineInfo g_engine;
+uint32_t g_engineSeq = 0;
+
 // Copies up to maxLen printable ASCII bytes from v[start..] into out (NUL-terminated).
 // Stops at the first NUL (fields are NUL-padded).
 template <typename T>
@@ -61,6 +64,20 @@ class RpmCb : public BLECharacteristicCallbacks {
     // length() and operator[] work for both.
     auto v = c->getValue();
     const uint32_t now = millis();
+
+    // Engine message: bytes 0-1 = 0xFFFB marker (see rpm_link.h).
+    if (v.length() >= 6 && (uint8_t)v[0] == 0xFB && (uint8_t)v[1] == 0xFF) {
+      EngineInfo e;
+      e.coolantValid = ((uint8_t)v[2] & 1) != 0;
+      e.voltsValid = ((uint8_t)v[2] & 2) != 0;
+      e.coolantC = (int16_t)(uint8_t)v[3] - 40;
+      e.decivolts = (uint16_t)((uint8_t)v[4] | ((uint8_t)v[5] << 8));
+      portENTER_CRITICAL(&g_navMux);
+      g_engine = e;
+      g_engineSeq++;
+      portEXIT_CRITICAL(&g_navMux);
+      return;
+    }
 
     // Trip message: bytes 0-1 = 0xFFFC marker (see rpm_link.h).
     if (v.length() >= 11 && (uint8_t)v[0] == 0xFC && (uint8_t)v[1] == 0xFF) {
@@ -201,6 +218,19 @@ bool takeTrip(TripInfo &out) {
   if (g_tripSeq != seen) {
     seen = g_tripSeq;
     out = g_trip;
+    fresh = true;
+  }
+  portEXIT_CRITICAL(&g_navMux);
+  return fresh;
+}
+
+bool takeEngine(EngineInfo &out) {
+  static uint32_t seen = 0;
+  bool fresh = false;
+  portENTER_CRITICAL(&g_navMux);
+  if (g_engineSeq != seen) {
+    seen = g_engineSeq;
+    out = g_engine;
     fresh = true;
   }
   portEXIT_CRITICAL(&g_navMux);

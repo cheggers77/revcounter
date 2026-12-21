@@ -1,6 +1,7 @@
 #pragma once
 #include <Arduino.h>
 
+#include "engine.h"
 #include "nav.h"
 #include "trip.h"
 #include "weather.h"
@@ -33,6 +34,10 @@
 // Trip message (bytes 0-1 = 0xFC 0xFF, i.e. 0xFFFC), 12 bytes:
 //   2-4 distance in hundredths of a mile (uint24), 5-6 ride minutes, 7-8 moving minutes,
 //   9 max mph, 10 flags (bit0 = trip started), 11 reserved.
+//
+// Engine message (bytes 0-1 = 0xFB 0xFF, i.e. 0xFFFB), 6 bytes:
+//   2 flags (bit0 coolant valid, bit1 voltage valid), 3 coolant in degrees C + 40,
+//   4-5 battery voltage in tenths of a volt (uint16).
 #define ALERT_MAX_LEN 11
 #define BLE_MTU 185
 
@@ -63,4 +68,7 @@ bool takeWeather(WeatherInfo &out);
 
 // Returns true once per newly received trip message.
 bool takeTrip(TripInfo &out);
+
+// Returns true once per newly received engine message.
+bool takeEngine(EngineInfo &out);
 }  // namespace RpmLink

@@ -29,6 +29,9 @@ unverified until they have been tested on the board, the phone and the bike.
 | Payload | Little-endian: `uint16` RPM (`0xFFFF` = no bike data, time only), `uint16` speed: bits 0-11 km/h, bits 12-15 gear, 0 = unknown (`0xFFFF` = no speed), `uint32` phone local time in seconds since 1970 (timezone and summer time applied). Optionally followed by an alert: 1 type byte (`W` WhatsApp message, `C` phone call, `V` WhatsApp call, `X` clear call) and up to 11 ASCII name bytes. Max 20 bytes. 2- and 4-byte payloads are also accepted |
 | Navigation message | Starts `FE FF` (0xFFFE, never a real RPM), then maneuver code (see `firmware/src/nav.h`, 0 = route ended), roundabout exit number, `uint16` metres to the turn (`0xFFFF` = unknown), 8-byte distance text as Maps shows it, then the road name (up to 24 chars). Needs the raised MTU (the app requests 185); with the default MTU the road name is cut to 6 characters |
 
+Engine message (6 bytes, `FB FF` marker): flags (bit0 coolant valid, bit1 voltage valid),
+coolant in C + 40 (uint8), battery volts x 10 (uint16). Sent every 3 s.
+
 The same UUIDs live in `firmware/src/config.h` and `android/.../Uuids.kt`.
 
 ## Firmware
@@ -38,10 +41,23 @@ The same UUIDs live in `firmware/src/config.h` and `android/.../Uuids.kt`.
 3. In `firmware/` run `pio run -t upload`, then `pio device monitor`.
 
 Tunables are in `firmware/src/config.h`: `MAX_RPM`, `SHIFT_RPM`, `REDLINE_RPM`, brightness.
-The defaults (8000 / 5000 / 6000) are guesses. Check your bike's real redline.
+The defaults are 8000 (scale end) / 5000 (shift light) / 6000 (redline). The Street Twin's
+rev limiter is 7000. The shift point is a guess; adjust it to taste.
 
-Screens (BOOT button, short press cycles): speed and revs (speed in the middle of the RPM
-arc), revs only, retro, speed only, trip, weather, navigation. Speed is shown in mph.
+Screens (BOOT button short press, or tap the right half of the touch screen, cycles forward;
+tap the left half to go back): speed and revs (speed in the middle of the RPM
+arc), revs only, retro, speed only, trip, engine, weather, navigation. Speed is shown in mph.
+
+Engine screen: coolant temperature (OBD PID 05) and battery voltage (PID 42), read by the
+phone about every 6 seconds so RPM updates stay fast. Below 70 C it shows "WARMING UP" in
+amber with a warm-up bar; at 70 C it turns green with "WARMED UP", and a "WARMED UP" pop-up
+shows for 6 seconds on whichever screen you are on (only if the app saw the bike warm up, not
+if it was already warm when the app connected). At 110 C or more a flashing red "OVERHEATING"
+banner shows on every screen until it falls below 105 C. If the battery is below 12.5 V for
+6 seconds with the engine running (over 900 rpm), a red "LOW VOLTAGE" banner shows. Values
+older than 15 seconds are dropped. If the bike does not answer PID 05 or 42, the app stops
+asking after 5 tries. In demo mode the screen fakes a 25 to 95 C warm-up over 70 seconds.
+The limits are in `firmware/src/config.h` (`ENGINE_*`). They are untested on the bike.
 
 Retro screen: a classic analogue rev counter. Black face with cream serif numerals 0-8,
 ticks every 250 rpm, a red zone printed on the dial from the redline, a red-orange needle
@@ -178,9 +194,9 @@ permission is needed and any dialer app works. Each type has its own toggle in t
 
 Setup on the phone:
 
-1. In the app, tap "Grant notification access" and turn on "Rev Relay message alerts".
+1. In the app, tap "Grant notification access" and turn on "BikeStat Relay message alerts".
 2. On Android 13+, an app installed from an APK file may show "Restricted setting" and refuse.
-   Go to Settings > Apps > Rev Relay, open the three-dot menu, choose
+   Go to Settings > Apps > BikeStat Relay, open the three-dot menu, choose
    "Allow restricted settings", then try step 1 again.
 3. Start the relay and use "Send test message alert" / "Send test call" to check end to end.
 
@@ -207,7 +223,10 @@ BLE sniffer.
 ## Known limits
 
 - Fonts are the built-in Arduino_GFX bitmap fonts, scaled up. A custom font would look nicer.
-- Only RPM (PID 0C) and speed (PID 0D) are read. Other PIDs could be added in `ElmRpmReader`.
-- Screens are switched with the BOOT button. Touch (CST9217) is not wired up yet.
+- Only RPM (PID 0C), speed (PID 0D), coolant temperature (PID 05) and battery voltage (PID 42)
+  are read. Other PIDs could be added in `ElmRpmReader`.
+- Touch only changes screen (tap right half = next, left half = previous). It has not been
+  tested on the board. If left/right is reversed or acts as up/down, set `TOUCH_FLIP_X` or
+  `TOUCH_SWAP_XY` in `config.h`. Taps are printed on the serial monitor to help with that.
 - The phone reads speed on every third poll to keep RPM updates fast.
 - The AMOLED can burn in over a long time with static elements. Keep brightness sensible.

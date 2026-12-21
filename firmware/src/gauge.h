@@ -1,6 +1,7 @@
 #pragma once
 #include <Arduino.h>
 
+#include "engine.h"
 #include "nav.h"
 #include "trip.h"
 #include "weather.h"
@@ -19,6 +20,7 @@ enum class GaugeScreen : uint8_t {
   Retro,         // classic analogue needle rev counter
   SpeedOnly,
   Trip,          // distance, ride time, max speed
+  Engine,        // coolant temperature (warming up / warmed up) and battery voltage
   Weather,       // forecast from the phone
   Nav,           // turn-by-turn from Google Maps
   Count
@@ -40,6 +42,9 @@ struct GaugeFrame {
   uint16_t weatherAgeMin = 0;       // how old that forecast is now
   const TripInfo *trip = nullptr;   // trip computer values, or nullptr if none received yet
   bool navPopup = false;            // show a turn pop-up over a non-Nav screen
+  const EngineInfo *engine = nullptr;  // coolant / battery, or nullptr if none received recently
+  EngineWarn engineWarn = EngineWarn::None;  // banner over every screen except Engine
+  bool warmedUp = false;            // show the "engine warmed up" pop-up
 };
 
 bool gaugeBegin();

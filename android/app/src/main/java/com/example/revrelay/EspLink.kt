@@ -214,6 +214,26 @@ class EspLink(private val ctx: Context) {
         return write(g, ch, bytes)
     }
 
+    /**
+     * Sends an engine status message (see firmware/src/rpm_link.h): 0xFB 0xFF marker, flags
+     * (bit0 = coolant valid, bit1 = voltage valid), coolant as degrees C + 40 (uint8), voltage
+     * in tenths of a volt (uint16). 6 bytes. A null value is sent as "not valid".
+     */
+    fun sendEngine(coolantC: Int?, volts: Double?): Boolean {
+        val g = gatt ?: return false
+        val ch = rpmChar ?: return false
+        if (!connected) return false
+        val flags = (if (coolantC != null) 1 else 0) or (if (volts != null) 2 else 0)
+        val c = ((coolantC ?: 0) + 40).coerceIn(0, 255)
+        val dv = Math.round((volts ?: 0.0) * 10).toInt().coerceIn(0, 0xFFFF)
+        val bytes = byteArrayOf(
+            0xFB.toByte(), 0xFF.toByte(),
+            flags.toByte(), c.toByte(),
+            (dv and 0xFF).toByte(), ((dv shr 8) and 0xFF).toByte(),
+        )
+        return write(g, ch, bytes)
+    }
+
     private fun write(g: BluetoothGatt, ch: BluetoothGattCharacteristic, bytes: ByteArray): Boolean {
         val type = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
         return if (Build.VERSION.SDK_INT >= 33) {
