@@ -45,7 +45,10 @@ struct GaugeFrame {
   const EngineInfo *engine = nullptr;  // coolant / battery, or nullptr if none received recently
   EngineWarn engineWarn = EngineWarn::None;  // banner over every screen except Engine
   bool warmedUp = false;            // show the "engine warmed up" pop-up
+  uint8_t brightLevel = 0;          // 1..brightLevels while the brightness bar is shown, else 0
+  uint8_t brightLevels = 0;
 };
 
 bool gaugeBegin();
 void gaugeDraw(const GaugeFrame &f);
+void gaugeSetBrightness(uint8_t value);  // 0..255, AMOLED brightness

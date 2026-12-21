@@ -556,6 +556,25 @@ void drawEngineBanner(const GaugeFrame &f) {
   centerText(hot ? "OVERHEATING" : "LOW VOLTAGE", CX, by + bh / 2, 3, C_NORMAL);
 }
 
+// Brightness bar: one block per level, lit up to the current one. Shown briefly after a swipe.
+void drawBrightnessPopup(uint8_t level, uint8_t levels) {
+  const int bw = 330, bh = 120;
+  const int bx = CX - bw / 2, by = CY - bh / 2 + 5;
+  cv->fillRoundRect(bx, by, bw, bh, 18, C_BLACK);
+  cv->drawRoundRect(bx, by, bw, bh, 18, C_NORMAL);
+  cv->drawRoundRect(bx + 1, by + 1, bw - 2, bh - 2, 17, C_NORMAL);
+  centerText("BRIGHTNESS", CX, by + 30, 2, C_TICK);
+  const int gap = 8, blockW = (bw - 60 - gap * (levels - 1)) / levels;
+  int x = bx + 30;
+  for (int i = 0; i < levels; i++) {
+    const int h = 20 + i * 6;  // blocks grow taller so the direction is obvious
+    const int y = by + 100 - h;
+    if (i < level) cv->fillRect(x, y, blockW, h, C_NORMAL);
+    else cv->drawRect(x, y, blockW, h, C_DIM);
+    x += blockW + gap;
+  }
+}
+
 void drawWarmedUpPopup() {
   const int bw = 330, bh = 120;
   const int bx = CX - bw / 2, by = CY - bh / 2 + 5;
@@ -689,6 +708,8 @@ void drawRetro(const GaugeFrame &f, float rpm, bool live, bool ringOn, uint16_t 
 
 }  // namespace
 
+void gaugeSetBrightness(uint8_t value) { panel->setBrightness(value); }
+
 bool gaugeBegin() {
   if (!panel->begin()) return false;
   if (!cv->begin(GFX_SKIP_OUTPUT_BEGIN)) return false;  // panel already started
@@ -789,6 +810,8 @@ void gaugeDraw(const GaugeFrame &f) {
   } else if (f.warmedUp && f.screen != GaugeScreen::Engine) {
     drawWarmedUpPopup();
   }
+  // The brightness bar goes on top of everything while it is showing.
+  if (f.brightLevel > 0) drawBrightnessPopup(f.brightLevel, f.brightLevels);
 
   cv->flush();
 }

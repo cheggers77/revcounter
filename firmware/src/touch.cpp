@@ -23,15 +23,21 @@ uint32_t g_lastEventAt = 0;
 int16_t g_x0 = 0, g_y0 = 0;  // where it touched
 int16_t g_x = 0, g_y = 0;    // latest position
 
-// Maps the controller's raw x to the screen's left-right axis.
-int16_t screenX(int16_t x, int16_t y) {
+// Maps the controller's raw coordinates to screen x (left to right) and y (top to bottom).
+void mapPoint(int16_t rx, int16_t ry, int16_t &x, int16_t &y) {
 #if TOUCH_SWAP_XY
-  x = y;
+  x = ry;
+  y = rx;
+#else
+  x = rx;
+  y = ry;
 #endif
 #if TOUCH_FLIP_X
   x = (LCD_WIDTH - 1) - x;
 #endif
-  return x;
+#if TOUCH_FLIP_Y
+  y = (LCD_HEIGHT - 1) - y;
+#endif
 }
 
 }  // namespace
@@ -48,7 +54,7 @@ bool begin() {
   pinMode(TP_INT, INPUT_PULLUP);
   attachInterrupt(digitalPinToInterrupt(TP_INT), onTouchIrq, FALLING);
   g_ok = true;
-  Serial.println("Touch: ready (tap right half = next screen, left half = previous)");
+  Serial.println("Touch: ready (tap right/left half = next/previous screen, swipe up/down = brightness)");
   return true;
 }
 
@@ -68,8 +74,7 @@ Event poll(uint32_t now) {
 
   if (n > 0) {
     g_lastSeenAt = now;
-    g_x = screenX(px[0], py[0]);
-    g_y = py[0];
+    mapPoint(px[0], py[0], g_x, g_y);
     if (!g_down) {
       g_down = true;
       g_downAt = now;
@@ -86,10 +91,19 @@ Event poll(uint32_t now) {
     const uint32_t held = g_lastSeenAt - g_downAt;
     const int dx = abs((int)g_x - (int)g_x0), dy = abs((int)g_y - (int)g_y0);
     const bool isTap = held <= TOUCH_TAP_MAX_MS && dx <= TOUCH_TAP_SLOP && dy <= TOUCH_TAP_SLOP;
-    if (isTap && now - g_lastEventAt >= TOUCH_DEBOUNCE_MS) {
+    // A swipe is mostly vertical: far enough, and at least twice as far up/down as sideways.
+    const bool isSwipe = held <= TOUCH_SWIPE_MAX_MS && dy >= TOUCH_SWIPE_MIN && dy >= 2 * dx;
+    if (now - g_lastEventAt < TOUCH_DEBOUNCE_MS) return Event::None;
+    if (isTap) {
       g_lastEventAt = now;
       Serial.printf("Touch: tap at x=%d y=%d\n", g_x0, g_y0);
       return g_x0 >= LCD_WIDTH / 2 ? Event::Next : Event::Prev;
+    }
+    if (isSwipe) {
+      g_lastEventAt = now;
+      const bool up = g_y < g_y0;  // finger moved towards the top of the screen
+      Serial.printf("Touch: swipe %s (dy=%d)\n", up ? "up" : "down", (int)(g_y - g_y0));
+      return up ? Event::BrightUp : Event::BrightDown;
     }
   }
   return Event::None;

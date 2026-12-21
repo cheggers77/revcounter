@@ -1,4 +1,5 @@
 #include <Arduino.h>
+#include <Preferences.h>
 
 #include "clock.h"
 #include "config.h"
@@ -15,6 +16,24 @@ static float shownRpm = 0;    // smoothed values actually drawn
 static float shownMph = 0;
 
 // BOOT button: short press = next screen, long press (>= 1 s) = toggle demo mode.
+// Brightness: swipe up / down on the touch screen steps through these levels. The chosen
+// level is saved so it survives a power cycle. The top level is full brightness.
+static const uint8_t BRIGHT_LEVELS[] = {20, 55, 100, 170, 255};
+static const uint8_t BRIGHT_COUNT = sizeof(BRIGHT_LEVELS) / sizeof(BRIGHT_LEVELS[0]);
+static uint8_t brightIdx = BRIGHT_COUNT - 1;
+static uint32_t brightPopupUntil = 0;
+
+static void applyBrightness(bool save) {
+  gaugeSetBrightness(BRIGHT_LEVELS[brightIdx]);
+  if (save) {
+    Preferences p;
+    if (p.begin("gauge", false)) {
+      p.putUChar("bright", brightIdx);
+      p.end();
+    }
+  }
+}
+
 static bool btnDown = false;
 static uint32_t btnSince = 0;
 static bool longHandled = false;
@@ -43,11 +62,20 @@ void setup() {
   if (!gaugeBegin()) {
     Serial.println("Display init failed");
   }
+  {
+    Preferences p;
+    if (p.begin("gauge", true)) {
+      const uint8_t saved = p.getUChar("bright", BRIGHT_COUNT - 1);
+      if (saved < BRIGHT_COUNT) brightIdx = saved;
+      p.end();
+    }
+    applyBrightness(false);
+  }
   Clock::begin();  // also starts the I2C bus that touch uses
   Touch::begin();
   RpmLink::begin();
   Serial.println("Rev counter ready. BOOT: short = next screen, long = demo mode. "
-                 "Touch: tap right half = next, left half = previous.");
+                 "Touch: tap right/left half = next/previous, swipe up/down = brightness.");
 }
 
 void loop() {
@@ -61,6 +89,16 @@ void loop() {
       break;
     case Touch::Event::Prev:
       screen = (GaugeScreen)(((uint8_t)screen + screenCount - 1) % screenCount);
+      break;
+    case Touch::Event::BrightUp:
+      if (brightIdx < BRIGHT_COUNT - 1) brightIdx++;
+      applyBrightness(true);
+      brightPopupUntil = now + BRIGHT_POPUP_MS;
+      break;
+    case Touch::Event::BrightDown:
+      if (brightIdx > 0) brightIdx--;
+      applyBrightness(true);
+      brightPopupUntil = now + BRIGHT_POPUP_MS;
       break;
     default:
       break;
@@ -197,6 +235,10 @@ void loop() {
   else if (lowVSince != 0 && now - lowVSince >= ENGINE_LOWV_HOLD_MS) engWarn = EngineWarn::LowVoltage;
 
   GaugeFrame f;
+  if ((int32_t)(brightPopupUntil - now) > 0) {
+    f.brightLevel = brightIdx + 1;
+    f.brightLevels = BRIGHT_COUNT;
+  }
   f.engine = eng;
   f.engineWarn = engWarn;
   f.warmedUp = (int32_t)(warmedUntil - now) > 0;
