@@ -225,8 +225,10 @@ BLE sniffer.
 - Fonts are the built-in Arduino_GFX bitmap fonts, scaled up. A custom font would look nicer.
 - Only RPM (PID 0C), speed (PID 0D), coolant temperature (PID 05) and battery voltage (PID 42)
   are read. Other PIDs could be added in `ElmRpmReader`.
-- Touch only changes screen (tap right half = next, left half = previous). It has not been
-  tested on the board. If left/right is reversed or acts as up/down, set `TOUCH_FLIP_X` or
-  `TOUCH_SWAP_XY` in `config.h`. Taps are printed on the serial monitor to help with that.
+- Touch: tap the right half = next screen, left half = previous, swipe up = brighter, swipe
+  down = dimmer (5 levels, a bar shows for 1.5 s, the level is saved across power cycles).
+  It has not been tested on the board. If left/right is reversed or acts as up/down, set
+  `TOUCH_FLIP_X` or `TOUCH_SWAP_XY` in `config.h`; if swiping up dims, set `TOUCH_FLIP_Y`.
+  Taps and swipes are printed on the serial monitor to help with that.
 - The phone reads speed on every third poll to keep RPM updates fast.
 - The AMOLED can burn in over a long time with static elements. Keep brightness sensible.
