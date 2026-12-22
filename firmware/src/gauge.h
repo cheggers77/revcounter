@@ -1,6 +1,7 @@
 #pragma once
 #include <Arduino.h>
 
+#include "battery.h"
 #include "engine.h"
 #include "nav.h"
 #include "trip.h"
@@ -21,6 +22,7 @@ enum class GaugeScreen : uint8_t {
   SpeedOnly,
   Trip,          // distance, ride time, max speed
   Engine,        // coolant temperature (warming up / warmed up) and battery voltage
+  Battery,       // the gauge's own battery: charge, charging state, voltage
   Weather,       // forecast from the phone
   Nav,           // turn-by-turn from Google Maps
   Count
@@ -45,6 +47,7 @@ struct GaugeFrame {
   const EngineInfo *engine = nullptr;  // coolant / battery, or nullptr if none received recently
   EngineWarn engineWarn = EngineWarn::None;  // banner over every screen except Engine
   bool warmedUp = false;            // show the "engine warmed up" pop-up
+  const BatteryInfo *battery = nullptr;  // the gauge's own battery, or nullptr if no data
   uint8_t brightLevel = 0;          // 1..brightLevels while the brightness bar is shown, else 0
   uint8_t brightLevels = 0;
 };

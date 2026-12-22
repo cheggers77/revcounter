@@ -73,6 +73,7 @@ void setup() {
   }
   Clock::begin();  // also starts the I2C bus that touch uses
   Touch::begin();
+  Battery::begin();
   RpmLink::begin();
   Serial.println("Rev counter ready. BOOT: short = next screen, long = demo mode. "
                  "Touch: tap right/left half = next/previous, swipe up/down = brightness.");
@@ -82,6 +83,7 @@ void loop() {
   uint32_t now = millis();
   handleButton(now);
 
+  Battery::poll(now);
   const uint8_t screenCount = (uint8_t)GaugeScreen::Count;
   switch (Touch::poll(now)) {
     case Touch::Event::Next:
@@ -234,7 +236,20 @@ void loop() {
   if (engHot) engWarn = EngineWarn::Overheat;
   else if (lowVSince != 0 && now - lowVSince >= ENGINE_LOWV_HOLD_MS) engWarn = EngineWarn::LowVoltage;
 
+  // Demo mode fakes a battery that drains and charges, so the screen can be seen on the
+  // bench even with no cell fitted.
+  BatteryInfo demoBattery;
+  if (state == GaugeState::Demo) {
+    const uint32_t t = (now / 400) % 200;  // 0..199
+    demoBattery.pmuOk = true;
+    demoBattery.present = true;
+    demoBattery.charging = t >= 100;
+    demoBattery.percent = t < 100 ? 100 - t : t - 100;
+    demoBattery.millivolts = 3300 + demoBattery.percent * 9;
+  }
+
   GaugeFrame f;
+  f.battery = (state == GaugeState::Demo) ? &demoBattery : &Battery::info();
   if ((int32_t)(brightPopupUntil - now) > 0) {
     f.brightLevel = brightIdx + 1;
     f.brightLevels = BRIGHT_COUNT;

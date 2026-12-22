@@ -46,7 +46,14 @@ rev limiter is 7000. The shift point is a guess; adjust it to taste.
 
 Screens (BOOT button short press, or tap the right half of the touch screen, cycles forward;
 tap the left half to go back): speed and revs (speed in the middle of the RPM
-arc), revs only, retro, speed only, trip, engine, weather, navigation. Speed is shown in mph.
+arc), revs only, retro, speed only, trip, engine, battery, weather, navigation. Speed is shown
+in mph.
+
+Battery screen: the gauge board's own lithium cell (read from the AXP2101 power chip over I2C),
+with a battery graphic, percentage, "CHARGING" / "ON BATTERY" / "FULL" and the cell voltage.
+Green above 40%, amber to 15%, red below. With no cell fitted it says "NO BATTERY". The
+charger settings are left as the board has them. Not tested on the board. Demo mode fakes a
+battery that drains and charges.
 
 Engine screen: coolant temperature (OBD PID 05) and battery voltage (PID 42), read by the
 phone about every 6 seconds so RPM updates stay fast. Below 70 C it shows "WARMING UP" in

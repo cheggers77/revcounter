@@ -544,6 +544,44 @@ void drawEngineScreen(const GaugeFrame &f) {
   }
 }
 
+// ---- battery screen (the gauge's own battery) -------------------------------------------
+
+void drawBatteryScreen(const GaugeFrame &f) {
+  centerText("BATTERY", CX, CY - 178, 3, C_TICK);
+  const BatteryInfo *b = f.battery;
+  if (b == nullptr || !b->pmuOk) {
+    centerText("NO BATTERY DATA", CX, CY - 20, 3, C_IDLE);
+    centerText("Power chip not found", CX, CY + 20, 2, C_TICK);
+    return;
+  }
+  if (!b->present) {
+    centerText("NO BATTERY", CX, CY - 20, 4, C_IDLE);
+    centerText(b->vbusIn ? "Running on external power" : "Fit a 3.7 V cell to use this",
+               CX, CY + 25, 2, C_TICK);
+    return;
+  }
+
+  const uint16_t col = b->percent <= 15 ? C_RED : b->percent <= 40 ? C_SHIFT : C_GOOD;
+
+  // Battery outline with a terminal nub, filled to the charge level.
+  const int bw = 200, bh = 80, bx = CX - bw / 2 - 6, by = CY - 125;
+  cv->drawRoundRect(bx, by, bw, bh, 10, C_NORMAL);
+  cv->drawRoundRect(bx + 1, by + 1, bw - 2, bh - 2, 9, C_NORMAL);
+  cv->fillRect(bx + bw, by + bh / 2 - 18, 12, 36, C_NORMAL);
+  const int fillW = (bw - 12) * b->percent / 100;
+  if (fillW > 0) cv->fillRoundRect(bx + 6, by + 6, fillW, bh - 12, 6, col);
+
+  char s[16];
+  snprintf(s, sizeof(s), "%u%%", (unsigned)b->percent);
+  centerText(s, CX, CY + 20, 8, col);
+
+  const char *state = b->full ? "FULL" : b->charging ? "CHARGING" : "ON BATTERY";
+  centerText(state, CX, CY + 85, 3, (b->full || b->charging) ? C_GOOD : C_TICK);
+
+  snprintf(s, sizeof(s), "%u.%02u V", (unsigned)(b->millivolts / 1000), (unsigned)((b->millivolts % 1000) / 10));
+  centerText(s, CX, CY + 120, 3, C_TICK);
+}
+
 // Banner over the other screens when something is wrong. Overheat flashes.
 void drawEngineBanner(const GaugeFrame &f) {
   if (f.engineWarn == EngineWarn::None) return;
@@ -777,6 +815,9 @@ void gaugeDraw(const GaugeFrame &f) {
       break;
     case GaugeScreen::Engine:
       drawEngineScreen(f);
+      break;
+    case GaugeScreen::Battery:
+      drawBatteryScreen(f);
       break;
     case GaugeScreen::Weather:
       drawWeatherScreen(f);
