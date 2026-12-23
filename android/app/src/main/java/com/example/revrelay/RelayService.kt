@@ -68,6 +68,7 @@ class RelayService : Service() {
         private const val ENGINE_POLL_CYCLES = 40      // coolant and voltage: once per this many RPM cycles
         private const val ENGINE_STALE_MS = 20_000L    // older than this is not sent to the gauge
         private const val ENGINE_SEND_MS = 3000L
+        private const val MUSIC_KEEPALIVE_MS = 5000L
     }
 
     @Volatile private var gpsKmh = -1
@@ -598,6 +599,8 @@ class RelayService : Service() {
         var lastTimeOnly = 0L
         var sentNavVersion = -1
         var lastNavSend = 0L
+        var sentMusicVersion = -1
+        var lastMusicSend = 0L
         var sentWeatherVersion = -1
         var lastWeatherSend = 0L
         var lastTripSend = 0L
@@ -613,6 +616,7 @@ class RelayService : Service() {
                 lastTimeOnly = 0L     // set the gauge clock straight away
                 sentNavVersion = -1   // and re-send the current route
                 sentWeatherVersion = -1  // and the weather
+                sentMusicVersion = -1    // and what is playing
             }
             val now = System.currentTimeMillis()
             val fresh = now - latestAt < STALE_MS
@@ -636,6 +640,11 @@ class RelayService : Service() {
             val coolant = latestCoolantC?.takeIf { now - latestCoolantAt < ENGINE_STALE_MS }
             val volts = latestVolts?.takeIf { now - latestVoltsAt < ENGINE_STALE_MS }
             val engineDue = (coolant != null || volts != null) && now - lastEngineSend >= ENGINE_SEND_MS
+            // Now playing: when the track or play state changes, and every 5 s while something
+            // is playing (so the gauge can tell the phone has gone away).
+            val (musicVersion, music) = MusicBus.snapshot()
+            val musicDue = musicVersion != sentMusicVersion ||
+                (music != null && now - lastMusicSend >= MUSIC_KEEPALIVE_MS)
             val ok = when {
                 alert != null -> {
                     RelayState.lastAlert = when (alert.type) {
@@ -658,6 +667,11 @@ class RelayService : Service() {
                 engineDue -> {
                     lastEngineSend = now
                     link.sendEngine(coolant, volts)
+                }
+                musicDue -> {
+                    sentMusicVersion = musicVersion
+                    lastMusicSend = now
+                    link.sendMusic(music)
                 }
                 weatherDue -> {
                     sentWeatherVersion = weatherVersion

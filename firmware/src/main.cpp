@@ -248,7 +248,25 @@ void loop() {
     demoBattery.millivolts = 3300 + demoBattery.percent * 9;
   }
 
+  // Music: the phone re-sends the current track every 5 s while something is playing, so a
+  // track that goes quiet (phone gone, app closed) expires after MUSIC_TIMEOUT_MS.
+  static MusicInfo music;
+  static uint32_t musicRxMs = 0;
+  if (RpmLink::takeMusic(music)) musicRxMs = now;
+  MusicInfo demoMusic;
+  const MusicInfo *musicPtr = nullptr;
+  if (state == GaugeState::Demo) {
+    snprintf(demoMusic.title, sizeof(demoMusic.title), "Demo track with a long title");
+    snprintf(demoMusic.artist, sizeof(demoMusic.artist), "Demo Artist");
+    demoMusic.valid = true;
+    demoMusic.playing = ((now / 4000) % 4) != 3;  // pauses now and then
+    musicPtr = &demoMusic;
+  } else if (music.valid && musicRxMs != 0 && now - musicRxMs < MUSIC_TIMEOUT_MS) {
+    musicPtr = &music;
+  }
+
   GaugeFrame f;
+  f.music = musicPtr;
   f.battery = (state == GaugeState::Demo) ? &demoBattery : &Battery::info();
   if ((int32_t)(brightPopupUntil - now) > 0) {
     f.brightLevel = brightIdx + 1;

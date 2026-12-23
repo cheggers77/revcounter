@@ -234,6 +234,25 @@ class EspLink(private val ctx: Context) {
         return write(g, ch, bytes)
     }
 
+    /**
+     * Sends the current track (see firmware/src/rpm_link.h): 0xFA 0xFF marker, flags
+     * (bit0 = playing, bit1 = a track is present), title, a 0 byte, artist. music == null
+     * sends "nothing playing". Text is cut to fit the negotiated MTU.
+     */
+    fun sendMusic(music: MusicInfo?): Boolean {
+        val g = gatt ?: return false
+        val ch = rpmChar ?: return false
+        if (!connected) return false
+        val flags = if (music == null) 0 else (if (music.playing) 1 else 0) or 2
+        val header = byteArrayOf(0xFA.toByte(), 0xFF.toByte(), flags.toByte())
+        if (music == null) return write(g, ch, header)
+        val room = (mtu - 3 - header.size - 1).coerceAtLeast(0)  // minus the separator byte
+        val title = music.title.toByteArray(Charsets.US_ASCII).take(minOf(room, MusicInfo.TITLE_LEN)).toByteArray()
+        val artist = music.artist.toByteArray(Charsets.US_ASCII)
+            .take(minOf(room - title.size, MusicInfo.ARTIST_LEN).coerceAtLeast(0)).toByteArray()
+        return write(g, ch, header + title + byteArrayOf(0) + artist)
+    }
+
     private fun write(g: BluetoothGatt, ch: BluetoothGattCharacteristic, bytes: ByteArray): Boolean {
         val type = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
         return if (Build.VERSION.SDK_INT >= 33) {

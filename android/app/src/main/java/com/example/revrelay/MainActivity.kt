@@ -186,6 +186,19 @@ class MainActivity : Activity() {
             setOnClickListener { runTestRoute() }
         })
 
+        // ---- Music ----
+        add(TextView(this).apply {
+            text = "\nMusic (needs notification access)"
+            textSize = 16f
+        })
+        add(CheckBox(this).apply {
+            text = "Show what's playing on the gauge"
+            isChecked = AlertPrefs.musicEnabled(this@MainActivity)
+            setOnCheckedChangeListener { _, on ->
+                AlertPrefs.setMusicEnabled(this@MainActivity, on)
+                if (!on) MusicBus.update(null)
+            }
+        })
         // ---- Weather ----
         add(TextView(this).apply {
             text = "\nWeather (Open-Meteo, approximate location only)"

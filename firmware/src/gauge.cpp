@@ -9,6 +9,10 @@
 #include "fonts/FreeSerifBold12pt7b.h"
 #include "fonts/FreeSerifBold18pt7b.h"
 #include "fonts/FreeSerifItalic9pt7b.h"
+#include "fonts/Montserrat_Bold_28.h"
+#include "fonts/Montserrat_Bold_36.h"
+#include "fonts/Montserrat_Medium_24.h"
+#include "fonts/Montserrat_SemiBold_18.h"
 #include "icons/weather_icons.h"
 #include "pin_config.h"
 #include "rpm_link.h"  // ALERT_* types
@@ -582,6 +586,157 @@ void drawBatteryScreen(const GaugeFrame &f) {
   centerText(s, CX, CY + 120, 3, C_TICK);
 }
 
+// ---- music screen (what the phone is playing) --------------------------------------------
+
+constexpr int MUSIC_BUF = 56;       // room for a title plus "..."
+constexpr int MUSIC_MAX_W = 370;    // widest line, in pixels, that sits inside the round screen
+
+// Width in pixels of s in a GFX font.
+int fontTextWidth(const GFXfont *font, const char *s) {
+  int16_t x1, y1;
+  uint16_t w, h;
+  cv->setFont(font);
+  cv->setTextSize(1);
+  cv->getTextBounds(s, 0, 0, &x1, &y1, &w, &h);
+  cv->setFont((const GFXfont *)nullptr);
+  return (int)w;
+}
+
+// Text centred on cx with its baseline at baselineY, so lines with and without descenders
+// (g, y, p) still line up. centerTextF centres on the letters' own height instead.
+void baselineTextF(const GFXfont *font, const char *s, int cx, int baselineY, uint16_t col) {
+  int16_t x1, y1;
+  uint16_t w, h;
+  cv->setFont(font);
+  cv->setTextSize(1);
+  cv->setTextWrap(false);
+  cv->getTextBounds(s, 0, 0, &x1, &y1, &w, &h);
+  cv->setCursor(cx - (int)w / 2 - x1, baselineY);
+  cv->setTextColor(col);
+  cv->print(s);
+  cv->setFont((const GFXfont *)nullptr);
+}
+
+// Shortens s (capacity MUSIC_BUF) until s + "..." fits maxW pixels, then adds the "...".
+void ellipsize(const GFXfont *font, char *s, int maxW) {
+  char tmp[MUSIC_BUF + 4];
+  int len = (int)strlen(s);
+  while (len > 0) {
+    while (len > 0 && s[len - 1] == ' ') len--;
+    snprintf(tmp, sizeof(tmp), "%.*s...", len, s);
+    if (fontTextWidth(font, tmp) <= maxW) break;
+    len--;
+  }
+  snprintf(s, MUSIC_BUF, "%s", tmp);
+}
+
+// Splits s into at most maxLines lines no wider than maxW pixels, breaking at spaces where it
+// can. If text is left over, the last line ends in "...". Returns the number of lines.
+int wrapPx(const GFXfont *font, const char *s, int maxW, char lines[][MUSIC_BUF], int maxLines) {
+  int n = 0;
+  const char *p = s;
+  while (*p && n < maxLines) {
+    while (*p == ' ') p++;
+    if (!*p) break;
+    const int len = (int)strlen(p);
+    char tmp[MUSIC_BUF];
+    int fit = 0, lastWordEnd = 0;
+    for (int i = 1; i <= len && i < MUSIC_BUF - 1; i++) {
+      memcpy(tmp, p, i);
+      tmp[i] = 0;
+      if (fontTextWidth(font, tmp) > maxW) break;
+      fit = i;
+      if (p[i] == ' ' || p[i] == 0) lastWordEnd = i;
+    }
+    int cut = fit == len ? len : (lastWordEnd > 0 ? lastWordEnd : (fit > 0 ? fit : 1));
+    while (cut > 1 && p[cut - 1] == ' ') cut--;
+    memcpy(lines[n], p, cut);
+    lines[n][cut] = 0;
+    n++;
+    p += cut;
+  }
+  while (*p == ' ') p++;
+  if (*p && n > 0) ellipsize(font, lines[n - 1], maxW);
+  return n;
+}
+
+// How the current track is laid out. Worked out only when the track changes, because
+// measuring text a character at a time is too slow to repeat every frame.
+struct MusicLayout {
+  bool big = true;  // short title: one line in the large font
+  int n = 0;
+  char lines[2][MUSIC_BUF] = {{0}, {0}};
+  char artist[MUSIC_BUF] = {0};
+};
+
+void layoutMusic(const MusicInfo &m, MusicLayout &out) {
+  out.n = 0;
+  if (fontTextWidth(&Montserrat_Bold_36, m.title) <= MUSIC_MAX_W) {
+    out.big = true;
+    out.n = 1;
+    snprintf(out.lines[0], MUSIC_BUF, "%s", m.title);
+  } else {
+    out.big = false;
+    out.n = wrapPx(&Montserrat_Bold_28, m.title, MUSIC_MAX_W, out.lines, 2);
+  }
+  snprintf(out.artist, MUSIC_BUF, "%s", m.artist);
+  if (fontTextWidth(&Montserrat_Medium_24, out.artist) > MUSIC_MAX_W) {
+    ellipsize(&Montserrat_Medium_24, out.artist, MUSIC_MAX_W);
+  }
+}
+
+void drawMusicScreen(const GaugeFrame &f) {
+  baselineTextF(&Montserrat_SemiBold_18, "NOW PLAYING", CX, CY - 165, C_TICK);
+  const MusicInfo *m = f.music;
+  if (m == nullptr || !m->valid) {
+    baselineTextF(&Montserrat_Bold_28, "NOTHING PLAYING", CX, CY - 2, C_IDLE);
+    baselineTextF(&Montserrat_Medium_24, "Start music on the phone", CX, CY + 38, C_TICK);
+    return;
+  }
+
+  // Re-measure only when the track changes.
+  static MusicLayout layout;
+  static char seenTitle[MUSIC_TITLE_LEN + 1] = {0};
+  static char seenArtist[MUSIC_ARTIST_LEN + 1] = {0};
+  if (strcmp(seenTitle, m->title) != 0 || strcmp(seenArtist, m->artist) != 0) {
+    layoutMusic(*m, layout);
+    snprintf(seenTitle, sizeof(seenTitle), "%s", m->title);
+    snprintf(seenArtist, sizeof(seenArtist), "%s", m->artist);
+  }
+
+  // State icon in a ring: green play triangle, or amber pause bars.
+  const int iy = CY - 100, r = 36;
+  const uint16_t iconCol = m->playing ? C_GOOD : C_SHIFT;
+  for (int k = 0; k < 3; k++) cv->drawCircle(CX, iy, r - k, iconCol);
+  if (m->playing) {
+    cv->fillTriangle(CX - 10, iy - 17, CX - 10, iy + 17, CX + 19, iy, iconCol);
+  } else {
+    cv->fillRect(CX - 13, iy - 15, 9, 30, iconCol);
+    cv->fillRect(CX + 4, iy - 15, 9, 30, iconCol);
+  }
+
+  const uint16_t titleCol = m->playing ? C_NORMAL : C_IDLE;
+  int artistY;
+  if (layout.big) {
+    baselineTextF(&Montserrat_Bold_36, layout.lines[0], CX, CY - 2, titleCol);
+    artistY = CY + 42;
+  } else {
+    const int firstLine = layout.n == 1 ? CY - 5 : CY - 22;  // one line sits a little lower
+    for (int i = 0; i < layout.n; i++) {
+      baselineTextF(&Montserrat_Bold_28, layout.lines[i], CX, firstLine + i * 36, titleCol);
+    }
+    artistY = firstLine + (layout.n - 1) * 36 + 44;
+  }
+  if (layout.artist[0]) baselineTextF(&Montserrat_Medium_24, layout.artist, CX, artistY, C_TICK);
+
+  if (!m->playing) {
+    // "PAUSED" in an outlined pill.
+    cv->drawRoundRect(CX - 62, CY + 83, 124, 34, 17, C_SHIFT);
+    cv->drawRoundRect(CX - 61, CY + 84, 122, 32, 16, C_SHIFT);
+    baselineTextF(&Montserrat_SemiBold_18, "PAUSED", CX, CY + 107, C_SHIFT);
+  }
+}
+
 // Banner over the other screens when something is wrong. Overheat flashes.
 void drawEngineBanner(const GaugeFrame &f) {
   if (f.engineWarn == EngineWarn::None) return;
@@ -818,6 +973,9 @@ void gaugeDraw(const GaugeFrame &f) {
       break;
     case GaugeScreen::Battery:
       drawBatteryScreen(f);
+      break;
+    case GaugeScreen::Music:
+      drawMusicScreen(f);
       break;
     case GaugeScreen::Weather:
       drawWeatherScreen(f);

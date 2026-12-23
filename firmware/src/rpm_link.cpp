@@ -37,6 +37,9 @@ uint32_t g_tripSeq = 0;
 EngineInfo g_engine;
 uint32_t g_engineSeq = 0;
 
+MusicInfo g_music;
+uint32_t g_musicSeq = 0;
+
 // Copies up to maxLen printable ASCII bytes from v[start..] into out (NUL-terminated).
 // Stops at the first NUL (fields are NUL-padded).
 template <typename T>
@@ -64,6 +67,32 @@ class RpmCb : public BLECharacteristicCallbacks {
     // length() and operator[] work for both.
     auto v = c->getValue();
     const uint32_t now = millis();
+
+    // Music message: bytes 0-1 = 0xFFFA marker (see rpm_link.h).
+    if (v.length() >= 3 && (uint8_t)v[0] == 0xFA && (uint8_t)v[1] == 0xFF) {
+      MusicInfo m;
+      const uint8_t flags = (uint8_t)v[2];
+      m.playing = (flags & 1) != 0;
+      m.valid = (flags & 2) != 0;
+      size_t i = 3, n = 0;
+      for (; i < v.length() && (uint8_t)v[i] != 0; i++) {  // title, up to the 0 byte
+        const char ch = (char)v[i];
+        if (ch >= 0x20 && ch <= 0x7E && n < MUSIC_TITLE_LEN) m.title[n++] = ch;
+      }
+      m.title[n] = 0;
+      n = 0;
+      for (i++; i < v.length(); i++) {  // artist, after the 0 byte
+        const char ch = (char)v[i];
+        if (ch >= 0x20 && ch <= 0x7E && n < MUSIC_ARTIST_LEN) m.artist[n++] = ch;
+      }
+      m.artist[n] = 0;
+      if (m.title[0] == 0) m.valid = false;
+      portENTER_CRITICAL(&g_navMux);
+      g_music = m;
+      g_musicSeq++;
+      portEXIT_CRITICAL(&g_navMux);
+      return;
+    }
 
     // Engine message: bytes 0-1 = 0xFFFB marker (see rpm_link.h).
     if (v.length() >= 6 && (uint8_t)v[0] == 0xFB && (uint8_t)v[1] == 0xFF) {
@@ -218,6 +247,19 @@ bool takeTrip(TripInfo &out) {
   if (g_tripSeq != seen) {
     seen = g_tripSeq;
     out = g_trip;
+    fresh = true;
+  }
+  portEXIT_CRITICAL(&g_navMux);
+  return fresh;
+}
+
+bool takeMusic(MusicInfo &out) {
+  static uint32_t seen = 0;
+  bool fresh = false;
+  portENTER_CRITICAL(&g_navMux);
+  if (g_musicSeq != seen) {
+    seen = g_musicSeq;
+    out = g_music;
     fresh = true;
   }
   portEXIT_CRITICAL(&g_navMux);

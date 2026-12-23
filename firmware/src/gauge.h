@@ -3,6 +3,7 @@
 
 #include "battery.h"
 #include "engine.h"
+#include "music.h"
 #include "nav.h"
 #include "trip.h"
 #include "weather.h"
@@ -23,6 +24,7 @@ enum class GaugeScreen : uint8_t {
   Trip,          // distance, ride time, max speed
   Engine,        // coolant temperature (warming up / warmed up) and battery voltage
   Battery,       // the gauge's own battery: charge, charging state, voltage
+  Music,         // what the phone is playing
   Weather,       // forecast from the phone
   Nav,           // turn-by-turn from Google Maps
   Count
@@ -48,6 +50,7 @@ struct GaugeFrame {
   EngineWarn engineWarn = EngineWarn::None;  // banner over every screen except Engine
   bool warmedUp = false;            // show the "engine warmed up" pop-up
   const BatteryInfo *battery = nullptr;  // the gauge's own battery, or nullptr if no data
+  const MusicInfo *music = nullptr;      // what the phone is playing, or nullptr if nothing
   uint8_t brightLevel = 0;          // 1..brightLevels while the brightness bar is shown, else 0
   uint8_t brightLevels = 0;
 };

@@ -46,8 +46,15 @@ rev limiter is 7000. The shift point is a guess; adjust it to taste.
 
 Screens (BOOT button short press, or tap the right half of the touch screen, cycles forward;
 tap the left half to go back): speed and revs (speed in the middle of the RPM
-arc), revs only, retro, speed only, trip, engine, battery, weather, navigation. Speed is shown
+arc), revs only, retro, speed only, trip, engine, battery, music, weather, navigation. Speed is shown
 in mph.
+
+Music screen: shows what the phone is playing (title, artist, and a play or pause icon). The
+app reads the phone's active media sessions through the same notification access used for
+the alerts, so it works with Spotify, YouTube Music and similar players. Only plain ASCII
+can be shown (accents are dropped; other scripts show "Unsupported text"), and long titles
+are wrapped to two lines. It is display only, with no controls yet. There is a checkbox in
+the app to turn it off. Demo mode shows a fake track. Not tested on the board or phone.
 
 Battery screen: the gauge board's own lithium cell (read from the AXP2101 power chip over I2C),
 with a battery graphic, percentage, "CHARGING" / "ON BATTERY" / "FULL" and the cell voltage.

@@ -4,6 +4,10 @@ import android.app.Notification
 import android.app.Person
 import android.content.ComponentName
 import android.content.Context
+import android.media.MediaMetadata
+import android.media.session.MediaController
+import android.media.session.MediaSessionManager
+import android.media.session.PlaybackState
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -38,6 +42,7 @@ object AlertPrefs {
     private const val KEY_WHATSAPP = "whatsapp_alerts"
     private const val KEY_CALLS = "call_alerts"
     private const val KEY_NAV = "nav"
+    private const val KEY_MUSIC = "music"
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 
@@ -47,6 +52,8 @@ object AlertPrefs {
     fun callsEnabled(ctx: Context) = prefs(ctx).getBoolean(KEY_CALLS, true)
     fun setCallsEnabled(ctx: Context, on: Boolean) = prefs(ctx).edit().putBoolean(KEY_CALLS, on).apply()
 
+    fun musicEnabled(ctx: Context) = prefs(ctx).getBoolean(KEY_MUSIC, true)
+    fun setMusicEnabled(ctx: Context, on: Boolean) = prefs(ctx).edit().putBoolean(KEY_MUSIC, on).apply()
     fun navEnabled(ctx: Context) = prefs(ctx).getBoolean(KEY_NAV, true)
     fun setNavEnabled(ctx: Context, on: Boolean) = prefs(ctx).edit().putBoolean(KEY_NAV, on).apply()
 
@@ -88,6 +95,79 @@ class AlertListener : NotificationListenerService() {
             val ascii = noAccents.filter { it in ' '..'~' }.replace(Regex("\\s+"), " ").trim()
             return ascii.take(NAME_LEN).trim().ifEmpty { "Unknown" }
         }
+    }
+
+    // ---- Now playing (media sessions) -------------------------------------------------
+    // Needs no extra permission: notification access lets us read the active media sessions.
+
+    private var sessionManager: MediaSessionManager? = null
+    private var controllers: List<MediaController> = emptyList()
+
+    private val sessionsListener = MediaSessionManager.OnActiveSessionsChangedListener { list ->
+        watchSessions(list.orEmpty())
+    }
+
+    private val controllerCallback = object : MediaController.Callback() {
+        override fun onMetadataChanged(metadata: MediaMetadata?) = refreshMusic()
+        override fun onPlaybackStateChanged(state: PlaybackState?) = refreshMusic()
+        override fun onSessionDestroyed() = refreshMusic()
+    }
+
+    override fun onListenerConnected() {
+        val me = ComponentName(this, AlertListener::class.java)
+        try {
+            val mgr = getSystemService(MediaSessionManager::class.java) ?: return
+            sessionManager = mgr
+            mgr.addOnActiveSessionsChangedListener(sessionsListener, me)
+            watchSessions(mgr.getActiveSessions(me))
+        } catch (_: SecurityException) {
+            // Notification access was revoked while starting; nothing to watch.
+        }
+    }
+
+    override fun onListenerDisconnected() {
+        try { sessionManager?.removeOnActiveSessionsChangedListener(sessionsListener) } catch (_: Exception) {}
+        controllers.forEach { try { it.unregisterCallback(controllerCallback) } catch (_: Exception) {} }
+        controllers = emptyList()
+        MusicBus.update(null)
+    }
+
+    private fun watchSessions(list: List<MediaController>) {
+        controllers.forEach { try { it.unregisterCallback(controllerCallback) } catch (_: Exception) {} }
+        controllers = list
+        list.forEach { it.registerCallback(controllerCallback) }
+        refreshMusic()
+    }
+
+    /** Picks the player that is playing (else the first one with a track) and publishes it. */
+    private fun refreshMusic() {
+        if (!AlertPrefs.musicEnabled(this)) {
+            MusicBus.update(null)
+            return
+        }
+        fun isPlaying(c: MediaController) = c.playbackState?.state.let {
+            it == PlaybackState.STATE_PLAYING || it == PlaybackState.STATE_BUFFERING
+        }
+        val pick = controllers.firstOrNull { isPlaying(it) && it.metadata != null }
+            ?: controllers.firstOrNull { it.metadata != null }
+        val md = pick?.metadata
+        if (pick == null || md == null) {
+            MusicBus.update(null)
+            return
+        }
+        val rawTitle = md.getString(MediaMetadata.METADATA_KEY_TITLE)
+            ?: md.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)
+        val rawArtist = md.getString(MediaMetadata.METADATA_KEY_ARTIST)
+            ?: md.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST)
+            ?: md.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE)
+        if (rawTitle.isNullOrBlank()) {
+            MusicBus.update(null)
+            return
+        }
+        // A title in a script the gauge's font cannot show comes out empty after cleaning.
+        val title = MusicInfo.clean(rawTitle, MusicInfo.TITLE_LEN).ifEmpty { "Unsupported text" }
+        val artist = MusicInfo.clean(rawArtist, MusicInfo.ARTIST_LEN)
+        MusicBus.update(MusicInfo(title, artist, isPlaying(pick)))
     }
 
     // Last seen post time per message notification, to ignore re-posts of the same message.

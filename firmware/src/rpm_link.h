@@ -2,6 +2,7 @@
 #include <Arduino.h>
 
 #include "engine.h"
+#include "music.h"
 #include "nav.h"
 #include "trip.h"
 #include "weather.h"
@@ -34,6 +35,11 @@
 // Trip message (bytes 0-1 = 0xFC 0xFF, i.e. 0xFFFC), 12 bytes:
 //   2-4 distance in hundredths of a mile (uint24), 5-6 ride minutes, 7-8 moving minutes,
 //   9 max mph, 10 flags (bit0 = trip started), 11 reserved.
+//
+// Music message (bytes 0-1 = 0xFA 0xFF, i.e. 0xFFFA), up to 74 bytes:
+//   2 flags (bit0 playing, bit1 a track is present), then the title (ASCII, up to 40),
+//   a 0 byte, and the artist (ASCII, up to 30). Needs the raised MTU; with the default MTU
+//   the text is cut to fit. Flags 0 with no text means nothing is playing.
 //
 // Engine message (bytes 0-1 = 0xFB 0xFF, i.e. 0xFFFB), 6 bytes:
 //   2 flags (bit0 coolant valid, bit1 voltage valid), 3 coolant in degrees C + 40,
@@ -71,4 +77,7 @@ bool takeTrip(TripInfo &out);
 
 // Returns true once per newly received engine message.
 bool takeEngine(EngineInfo &out);
+
+// Returns true once per newly received music message.
+bool takeMusic(MusicInfo &out);
 }  // namespace RpmLink

@@ -22,6 +22,9 @@
 #define TOUCH_TAP_SLOP     40    // pixels the finger may move and still be a tap
 #define TOUCH_DEBOUNCE_MS 250    // ignore taps closer together than this
 
+// ---- Music ----
+#define MUSIC_TIMEOUT_MS 20000   // no music update for this long => treat as nothing playing
+
 // ---- Engine status (coolant temperature and battery voltage) ----
 #define ENGINE_WARM_C          70    // below this: "warming up"; reaching it: "warmed up"
 #define ENGINE_HOT_C          110    // at or above: overheat warning
