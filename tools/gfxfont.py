@@ -2,23 +2,25 @@
 """Turn a TrueType font into an Adafruit-GFX style font header (ASCII 0x20-0x7E, 1 bit per pixel).
 
 Usage:
-    python3 tools/gfxfont.py <font.ttf> <pixel-size> <C-name> <output.h>
+    python3 tools/gfxfont.py <font.ttf> <pixel-size> <C-name> <output.h> [first-last]
 
-Example:
+Examples:
     python3 tools/gfxfont.py Montserrat-Bold.ttf 36 Montserrat_Bold_36 firmware/src/fonts/Montserrat_Bold_36.h
+    # digits only (plus % - . / :), for big numbers: much smaller than the full set
+    python3 tools/gfxfont.py Montserrat-Bold.ttf 100 Montserrat_NumBold_100 firmware/src/fonts/Montserrat_NumBold_100.h 0x25-0x3A
 
-The size is the em height in pixels. Needs Pillow (with FreeType). Glyphs are drawn without
-anti-aliasing (the GFX font format has no grey levels), so use sizes of about 18 px and up.
+The size is the em height in pixels. The optional range is a run of ASCII codes (default
+0x20-0x7E). Needs Pillow (with FreeType). Glyphs are drawn without anti-aliasing (the GFX font
+format has no grey levels), so use sizes of about 18 px and up.
 """
 import math
 import sys
 
 from PIL import Image, ImageDraw, ImageFont
 
-FIRST, LAST = 0x20, 0x7E
 
-
-def build(ttf, size, name):
+def build(ttf, size, name, first=0x20, last=0x7E):
+    FIRST, LAST = first, last
     font = ImageFont.truetype(ttf, size)
     ascent, descent = font.getmetrics()
     y_advance = ascent + descent
@@ -76,10 +78,14 @@ def build(ttf, size, name):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 5:
+    if len(sys.argv) not in (5, 6):
         sys.exit(__doc__)
     ttf, size, name, dest = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4]
-    text = build(ttf, size, name)
+    lo, hi = 0x20, 0x7E
+    if len(sys.argv) == 6:
+        a, b = sys.argv[5].split("-")
+        lo, hi = int(a, 16), int(b, 16)
+    text = build(ttf, size, name, lo, hi)
     with open(dest, "w") as f:
         f.write(text)
     print(f"wrote {dest}")

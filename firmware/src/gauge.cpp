@@ -10,8 +10,16 @@
 #include "fonts/FreeSerifBold18pt7b.h"
 #include "fonts/FreeSerifItalic9pt7b.h"
 #include "fonts/Montserrat_Bold_28.h"
+#include "fonts/Montserrat_Bold_52.h"
 #include "fonts/Montserrat_Bold_36.h"
 #include "fonts/Montserrat_Medium_24.h"
+#include "fonts/Montserrat_NumBold_100.h"
+#include "fonts/Montserrat_NumBold_150.h"
+#include "fonts/Montserrat_NumBold_40.h"
+#include "fonts/Montserrat_NumBold_52.h"
+#include "fonts/Montserrat_NumBold_80.h"
+#include "fonts/Montserrat_NumBold_90.h"
+#include "fonts/Montserrat_NumMedium_30.h"
 #include "fonts/Montserrat_SemiBold_18.h"
 #include "icons/weather_icons.h"
 #include "pin_config.h"
@@ -111,6 +119,97 @@ void centerTextF(const GFXfont *font, const char *s, int cx, int cy, uint16_t co
   cv->setFont((const GFXfont *)nullptr);
 }
 
+constexpr int TEXT_BUF = 56;  // room for a line of text plus "..."
+
+// Width in pixels of s in a GFX font.
+int fontTextWidth(const GFXfont *font, const char *s) {
+  int16_t x1, y1;
+  uint16_t w, h;
+  cv->setFont(font);
+  cv->setTextSize(1);
+  cv->getTextBounds(s, 0, 0, &x1, &y1, &w, &h);
+  cv->setFont((const GFXfont *)nullptr);
+  return (int)w;
+}
+
+// Text centred on cx with its baseline at baselineY, so lines with and without descenders
+// (g, y, p) still line up. centerTextF centres on the letters' own height instead.
+void baselineTextF(const GFXfont *font, const char *s, int cx, int baselineY, uint16_t col) {
+  int16_t x1, y1;
+  uint16_t w, h;
+  cv->setFont(font);
+  cv->setTextSize(1);
+  cv->setTextWrap(false);
+  cv->getTextBounds(s, 0, 0, &x1, &y1, &w, &h);
+  cv->setCursor(cx - (int)w / 2 - x1, baselineY);
+  cv->setTextColor(col);
+  cv->print(s);
+  cv->setFont((const GFXfont *)nullptr);
+}
+
+// Shortens s (capacity TEXT_BUF) until s + "..." fits maxW pixels, then adds the "...".
+void ellipsize(const GFXfont *font, char *s, int maxW) {
+  char tmp[TEXT_BUF + 4];
+  int len = (int)strlen(s);
+  while (len > 0) {
+    while (len > 0 && s[len - 1] == ' ') len--;
+    snprintf(tmp, sizeof(tmp), "%.*s...", len, s);
+    if (fontTextWidth(font, tmp) <= maxW) break;
+    len--;
+  }
+  snprintf(s, TEXT_BUF, "%s", tmp);
+}
+
+// Splits s into at most maxLines lines no wider than maxW pixels, breaking at spaces where it
+// can. If text is left over, the last line ends in "...". Returns the number of lines.
+int wrapPx(const GFXfont *font, const char *s, int maxW, char lines[][TEXT_BUF], int maxLines) {
+  int n = 0;
+  const char *p = s;
+  while (*p && n < maxLines) {
+    while (*p == ' ') p++;
+    if (!*p) break;
+    const int len = (int)strlen(p);
+    char tmp[TEXT_BUF];
+    int fit = 0, lastWordEnd = 0;
+    for (int i = 1; i <= len && i < TEXT_BUF - 1; i++) {
+      memcpy(tmp, p, i);
+      tmp[i] = 0;
+      if (fontTextWidth(font, tmp) > maxW) break;
+      fit = i;
+      if (p[i] == ' ' || p[i] == 0) lastWordEnd = i;
+    }
+    int cut = fit == len ? len : (lastWordEnd > 0 ? lastWordEnd : (fit > 0 ? fit : 1));
+    while (cut > 1 && p[cut - 1] == ' ') cut--;
+    memcpy(lines[n], p, cut);
+    lines[n][cut] = 0;
+    n++;
+    p += cut;
+  }
+  while (*p == ' ') p++;
+  if (*p && n > 0) ellipsize(font, lines[n - 1], maxW);
+  return n;
+}
+
+// Fits a line into maxW pixels (cut with "...") and remembers the result, because measuring
+// text a character at a time is too slow to repeat every frame. One slot per call site.
+struct FitSlot {
+  char src[TEXT_BUF] = {0};
+  char out[TEXT_BUF] = {0};
+};
+const char *fitText(FitSlot &slot, const GFXfont *font, const char *s, int maxW) {
+  if (strcmp(slot.src, s) != 0) {
+    snprintf(slot.src, TEXT_BUF, "%s", s);
+    snprintf(slot.out, TEXT_BUF, "%s", s);
+    if (fontTextWidth(font, slot.out) > maxW) ellipsize(font, slot.out, maxW);
+  }
+  return slot.out;
+}
+
+// Small heading at the top of a screen.
+void screenTitle(const char *s) {
+  baselineTextF(&Montserrat_SemiBold_18, s, CX, CY - 165, C_TICK);
+}
+
 uint16_t colorForRpm(float rpm, bool live) {
   if (!live) return C_IDLE;
   if (rpm >= REDLINE_RPM) return C_RED;
@@ -182,7 +281,7 @@ void drawArc(float rpm, bool live) {
     polar(deg, R_IN - 36, xl, yl);
     char lbl[4];
     snprintf(lbl, sizeof(lbl), "%d", k);
-    centerText(lbl, xl, yl, 3, tc);
+    centerTextF(&Montserrat_Medium_24, lbl, xl, yl, tc);
   }
 }
 
@@ -195,6 +294,23 @@ void speedText(char *buf, size_t n, float speedMph, bool live) {
 }
 
 void drawStatus(GaugeState state, int y) {
+  switch (state) {
+    case GaugeState::Waiting:
+      centerTextF(&Montserrat_SemiBold_18, "WAITING FOR PHONE", CX, y, C_IDLE);
+      break;
+    case GaugeState::NoData:
+      centerTextF(&Montserrat_SemiBold_18, "NO DATA", CX, y, C_SHIFT);
+      break;
+    case GaugeState::Demo:
+      centerTextF(&Montserrat_SemiBold_18, "DEMO", CX, y, C_SHIFT);
+      break;
+    default:
+      break;
+  }
+}
+
+// The retro screen keeps its original status text style.
+void drawStatusRetro(GaugeState state, int y) {
   switch (state) {
     case GaugeState::Waiting:
       centerText("WAITING FOR PHONE", CX, y, 2, C_IDLE);
@@ -218,7 +334,7 @@ void drawGear(uint8_t gear, int cx, int cy, uint8_t size) {
   cv->drawRoundRect(cx - w / 2 + 1, cy - h / 2 + 1, w - 2, h - 2, 7, C_TICK);
   char g[3];
   snprintf(g, sizeof(g), "%u", (unsigned)gear);
-  centerText(g, cx, cy, size, C_NORMAL);
+  centerTextF(size >= 6 ? &Montserrat_NumBold_52 : &Montserrat_NumBold_40, g, cx, cy, C_NORMAL);
 }
 
 // ---- navigation arrows ---------------------------------------------------------------
@@ -323,7 +439,7 @@ void drawManeuver(int cx, int cy, float s, uint8_t code, uint8_t exitNum, uint16
       if (exitNum > 0) {
         char e[4];
         snprintf(e, sizeof(e), "%u", (unsigned)exitNum);
-        centerText(e, cx, I(ry), s >= 70 ? 5 : 3, col);
+        centerTextF(s >= 70 ? &Montserrat_Bold_52 : &Montserrat_Bold_28, e, cx, I(ry), col);
       }
       break;
     }
@@ -334,7 +450,7 @@ void drawManeuver(int cx, int cy, float s, uint8_t code, uint8_t exitNum, uint16
       break;
     }
     default:  // NAV_UNKNOWN: route active, instruction not recognised
-      centerText("?", cx, cy, s >= 70 ? 10 : 6, col);
+      centerTextF(s >= 70 ? &Montserrat_Bold_52 : &Montserrat_Bold_36, "?", cx, cy, col);
       break;
   }
 }
@@ -354,8 +470,8 @@ void distText(const NavInfo &n, char *buf, size_t len) {
 
 void drawNavScreen(const GaugeFrame &f, bool live) {
   if (f.nav == nullptr) {
-    centerText("NO ROUTE", CX, CY - 20, 4, C_IDLE);
-    centerText("Start Google Maps", CX, CY + 30, 2, C_TICK);
+    centerTextF(&Montserrat_Bold_36, "NO ROUTE", CX, CY - 20, C_IDLE);
+    centerTextF(&Montserrat_Medium_24, "Start Google Maps", CX, CY + 30, C_TICK);
     drawStatus(f.state, CY + 150);
     return;
   }
@@ -367,12 +483,16 @@ void drawNavScreen(const GaugeFrame &f, bool live) {
   } else {
     snprintf(top, sizeof(top), "%s MPH", num);
   }
-  centerText(top, CX, CY - 185, 3, C_TICK);
+  centerTextF(&Montserrat_Medium_24, top, CX, CY - 185, C_TICK);
 
   drawManeuver(CX, CY - 50, 85, n.maneuver, n.exitNum, C_NORMAL);
   distText(n, d, sizeof(d));
-  if (d[0]) centerText(d, CX, CY + 70, 6, C_NORMAL);
-  if (n.road[0]) centerText(n.road, CX, CY + 125, strlen(n.road) > 20 ? 2 : 3, C_TICK);
+  if (d[0]) centerTextF(&Montserrat_Bold_52, d, CX, CY + 70, C_NORMAL);
+  if (n.road[0]) {
+    static FitSlot roadSlot;  // the road changes rarely, so measure it only when it does
+    centerTextF(&Montserrat_Medium_24, fitText(roadSlot, &Montserrat_Medium_24, n.road, 380), CX,
+                CY + 125, C_TICK);
+  }
 }
 
 void drawNavPopup(const NavInfo &n) {
@@ -384,11 +504,11 @@ void drawNavPopup(const NavInfo &n) {
   drawManeuver(bx + 85, by + bh / 2, 48, n.maneuver, n.exitNum, C_NORMAL);
   char d[16];
   distText(n, d, sizeof(d));
-  if (d[0]) centerText(d, bx + 262, by + 52, 4, C_NORMAL);
+  if (d[0]) centerTextF(&Montserrat_Bold_36, d, bx + 262, by + 52, C_NORMAL);
   if (n.road[0]) {
     char road[18];  // fits the right-hand part of the box at size 2
     snprintf(road, sizeof(road), "%s", n.road);
-    centerText(road, bx + 262, by + 108, 2, C_TICK);
+    centerTextF(&Montserrat_SemiBold_18, road, bx + 262, by + 108, C_TICK);
   }
 }
 
@@ -407,35 +527,40 @@ void drawWeatherIcon(uint8_t code, bool isDay, int cx, int cy) {
 }
 
 // Temperature as a big number with a degree ring after it, centred on (cx, cy).
-void drawTemperature(int t, int cx, int cy, uint8_t size, uint16_t col) {
+void drawTemperature(int t, int cx, int cy, const GFXfont *font, uint16_t col) {
   char s[6];
   snprintf(s, sizeof(s), "%d", t);
-  const int wNum = 6 * size * (int)strlen(s) - size;
-  const int ring = size + 2, gap = size;
-  const int total = wNum + gap + 2 * ring;
-  const int numCx = cx - total / 2 + wNum / 2;
-  centerText(s, numCx, cy, size, col);
-  const int rx = cx - total / 2 + wNum + gap + ring, ry = cy - 7 * size / 2 + ring;
+  int16_t x1, y1;
+  uint16_t w, h;
+  cv->setFont(font);
+  cv->setTextSize(1);
+  cv->getTextBounds(s, 0, 0, &x1, &y1, &w, &h);
+  cv->setFont((const GFXfont *)nullptr);
+  const int ring = (int)h / 9 + 2, gap = (int)h / 10 + 2;
+  const int total = (int)w + gap + 2 * ring;
+  const int numCx = cx - total / 2 + (int)w / 2;
+  centerTextF(font, s, numCx, cy, col);
+  const int rx = cx - total / 2 + (int)w + gap + ring, ry = cy - (int)h / 2 + ring;
   for (int k = 0; k < 3; k++) cv->drawCircle(rx, ry, ring - k, col);
 }
 
 void drawWeatherScreen(const GaugeFrame &f) {
   if (f.weather == nullptr) {
-    centerText("NO WEATHER", CX, CY - 20, 4, C_IDLE);
-    centerText("Needs phone location", CX, CY + 30, 2, C_TICK);
-    centerText("and internet", CX, CY + 55, 2, C_TICK);
+    centerTextF(&Montserrat_Bold_36, "NO WEATHER", CX, CY - 20, C_IDLE);
+    centerTextF(&Montserrat_Medium_24, "Needs phone location", CX, CY + 30, C_TICK);
+    centerTextF(&Montserrat_Medium_24, "and internet", CX, CY + 62, C_TICK);
     return;
   }
   const WeatherInfo &w = *f.weather;
   const bool ice = w.tempC <= 3;
 
-  centerText(weatherName(w.code), CX, CY - 178, 3, ice ? C_ICE : C_TICK);
+  baselineTextF(&Montserrat_SemiBold_18, weatherName(w.code), CX, CY - 168, ice ? C_ICE : C_TICK);
   drawWeatherIcon(w.code, w.isDay, CX, CY - 91);  // 150 px: from under the title to above the temperature
-  drawTemperature(w.tempC, CX, CY + 20, 9, ice ? C_ICE : C_NORMAL);
+  drawTemperature(w.tempC, CX, CY + 20, &Montserrat_NumBold_90, ice ? C_ICE : C_NORMAL);
 
   char line[40];
   snprintf(line, sizeof(line), "Feels %d   Wind %u-%u mph", w.feelsC, w.windMph, w.gustMph);
-  centerText(line, CX, CY + 78, 2, C_TICK);
+  centerTextF(&Montserrat_Medium_24, line, CX, CY + 78, C_TICK);
 
   // The line that matters most on a bike: is rain coming?
   uint16_t rc = C_GOOD;
@@ -451,16 +576,16 @@ void drawWeatherScreen(const GaugeFrame &f) {
   } else {
     snprintf(line, sizeof(line), "DRY NEXT 3H");
   }
-  centerText(line, CX, CY + 115, 3, rc);
+  centerTextF(&Montserrat_Bold_28, line, CX, CY + 115, rc);
 
   if (ice) {
-    centerText("ICE RISK", CX, CY + 150, 3, C_ICE);
+    centerTextF(&Montserrat_Bold_28, "ICE RISK", CX, CY + 150, C_ICE);
   } else if (f.weatherAgeMin > 30) {
     snprintf(line, sizeof(line), "Updated %u min ago", f.weatherAgeMin);
-    centerText(line, CX, CY + 150, 2, C_IDLE);
+    centerTextF(&Montserrat_Medium_24, line, CX, CY + 150, C_IDLE);
   } else {
     snprintf(line, sizeof(line), "High %d   Low %d", w.highC, w.lowC);
-    centerText(line, CX, CY + 150, 2, C_TICK);
+    centerTextF(&Montserrat_Medium_24, line, CX, CY + 150, C_TICK);
   }
 }
 
@@ -471,10 +596,10 @@ void hoursMinutes(char *buf, size_t n, uint16_t min) {
 }
 
 void drawTripScreen(const GaugeFrame &f) {
-  centerText("TRIP", CX, CY - 178, 3, C_TICK);
+  screenTitle("TRIP");
   if (f.trip == nullptr) {
-    centerText("NO TRIP DATA", CX, CY - 20, 3, C_IDLE);
-    centerText("Start the phone app", CX, CY + 20, 2, C_TICK);
+    centerTextF(&Montserrat_Bold_28, "NO TRIP DATA", CX, CY - 20, C_IDLE);
+    centerTextF(&Montserrat_Medium_24, "Start the phone app", CX, CY + 20, C_TICK);
     return;
   }
   const TripInfo &t = *f.trip;
@@ -483,35 +608,35 @@ void drawTripScreen(const GaugeFrame &f) {
   // Distance, big, in miles with one decimal.
   snprintf(s, sizeof(s), "%lu.%lu", (unsigned long)(t.centiMiles / 100),
            (unsigned long)((t.centiMiles % 100) / 10));
-  centerText(s, CX, CY - 100, 8, C_NORMAL);
-  centerText("MILES", CX, CY - 45, 2, C_TICK);
+  centerTextF(&Montserrat_NumBold_80, s, CX, CY - 100, C_NORMAL);
+  centerTextF(&Montserrat_SemiBold_18, "MILES", CX, CY - 45, C_TICK);
 
   // Two columns: ride time | max speed.
   cv->drawFastVLine(CX, CY - 5, 75, C_DIM);
-  centerText("RIDE TIME", CX - 95, CY + 5, 2, C_TICK);
+  centerTextF(&Montserrat_SemiBold_18, "RIDE TIME", CX - 95, CY + 5, C_TICK);
   hoursMinutes(s, sizeof(s), t.rideMin);
-  centerText(s, CX - 95, CY + 45, 5, C_NORMAL);
-  centerText("MAX MPH", CX + 95, CY + 5, 2, C_TICK);
+  centerTextF(&Montserrat_NumBold_52, s, CX - 95, CY + 45, C_NORMAL);
+  centerTextF(&Montserrat_SemiBold_18, "MAX MPH", CX + 95, CY + 5, C_TICK);
   snprintf(s, sizeof(s), "%u", (unsigned)t.maxMph);
-  centerText(s, CX + 95, CY + 45, 5, C_NORMAL);
+  centerTextF(&Montserrat_NumBold_52, s, CX + 95, CY + 45, C_NORMAL);
 
   // Moving time, so stops at lights or the cafe do not hide how long you actually rode.
   char line[32];
   hoursMinutes(s, sizeof(s), t.movingMin);
   snprintf(line, sizeof(line), "Moving %s", s);
-  centerText(line, CX, CY + 108, 3, C_TICK);
-  if (!t.started) centerText("starts when you ride", CX, CY + 145, 2, C_IDLE);
+  centerTextF(&Montserrat_Medium_24, line, CX, CY + 108, C_TICK);
+  if (!t.started) centerTextF(&Montserrat_Medium_24, "starts when you ride", CX, CY + 145, C_IDLE);
 }
 
 // ---- engine status screen -------------------------------------------------------------
 
 // Coolant temperature with a warm-up message, and the battery voltage.
 void drawEngineScreen(const GaugeFrame &f) {
-  centerText("ENGINE", CX, CY - 178, 3, C_TICK);
+  screenTitle("ENGINE");
   const EngineInfo *e = f.engine;
   if (e == nullptr || (!e->coolantValid && !e->voltsValid)) {
-    centerText("NO ENGINE DATA", CX, CY - 20, 3, C_IDLE);
-    centerText("Needs the bike connected", CX, CY + 20, 2, C_TICK);
+    centerTextF(&Montserrat_Bold_28, "NO ENGINE DATA", CX, CY - 20, C_IDLE);
+    centerTextF(&Montserrat_Medium_24, "Needs the bike connected", CX, CY + 20, C_TICK);
     return;
   }
 
@@ -520,48 +645,51 @@ void drawEngineScreen(const GaugeFrame &f) {
     const bool hot = f.engineWarn == EngineWarn::Overheat || c >= ENGINE_HOT_C;
     const bool warm = c >= ENGINE_WARM_C;
     const uint16_t col = hot ? C_RED : warm ? C_GOOD : C_SHIFT;
-    centerText("COOLANT", CX, CY - 140, 3, C_TICK);
-    drawTemperature(c, CX, CY - 85, 9, col);
-    centerText(hot ? "OVERHEATING" : warm ? "WARMED UP" : "WARMING UP", CX, CY - 10, 4, col);
-    centerText(hot ? "Stop and let it cool" : warm ? "Ready to ride" : "Go easy on the revs",
-               CX, CY + 25, 3, C_TICK);
+    drawTemperature(c, CX, CY - 100, &Montserrat_NumBold_90, col);
+    centerTextF(&Montserrat_Bold_36, hot ? "OVERHEATING" : warm ? "WARMED UP" : "WARMING UP", CX,
+                CY - 22, col);
+    centerTextF(&Montserrat_Medium_24,
+                hot ? "Stop and let it cool" : warm ? "Ready to ride" : "Go easy on the revs", CX,
+                CY + 14, C_TICK);
 
     // Warm-up bar: fills from 20 C up to the warmed-up temperature.
-    const int bx = CX - 120, by = CY + 48, bw = 240, bh = 12;
+    const int bx = CX - 120, by = CY + 44, bw = 240, bh = 12;
     float frac = (c - 20.0f) / (ENGINE_WARM_C - 20.0f);
     if (frac < 0) frac = 0;
     if (frac > 1) frac = 1;
     cv->drawRect(bx, by, bw, bh, C_DIM);
     cv->fillRect(bx + 2, by + 2, (int)((bw - 4) * frac), bh - 4, col);
   } else {
-    centerText("COOLANT ---", CX, CY - 60, 4, C_IDLE);
+    centerTextF(&Montserrat_Bold_36, "COOLANT ---", CX, CY - 60, C_IDLE);
   }
 
   char s[16];
   const bool lowV = f.engineWarn == EngineWarn::LowVoltage;
-  centerText(lowV ? "LOW VOLTAGE" : "BATTERY", CX, CY + 88, 3, lowV ? C_RED : C_TICK);
+  centerTextF(&Montserrat_SemiBold_18, lowV ? "LOW VOLTAGE" : "BATTERY", CX, CY + 88,
+              lowV ? C_RED : C_TICK);
   if (e->voltsValid) {
     snprintf(s, sizeof(s), "%u.%u V", (unsigned)(e->decivolts / 10), (unsigned)(e->decivolts % 10));
-    centerText(s, CX, CY + 125, 5, lowV ? C_RED : C_NORMAL);
+    centerTextF(&Montserrat_Bold_36, s, CX, CY + 125, lowV ? C_RED : C_NORMAL);
   } else {
-    centerText("--.- V", CX, CY + 125, 5, C_IDLE);
+    centerTextF(&Montserrat_Bold_36, "--.- V", CX, CY + 125, C_IDLE);
   }
 }
 
 // ---- battery screen (the gauge's own battery) -------------------------------------------
 
 void drawBatteryScreen(const GaugeFrame &f) {
-  centerText("BATTERY", CX, CY - 178, 3, C_TICK);
+  screenTitle("BATTERY");
   const BatteryInfo *b = f.battery;
   if (b == nullptr || !b->pmuOk) {
-    centerText("NO BATTERY DATA", CX, CY - 20, 3, C_IDLE);
-    centerText("Power chip not found", CX, CY + 20, 2, C_TICK);
+    centerTextF(&Montserrat_Bold_28, "NO BATTERY DATA", CX, CY - 20, C_IDLE);
+    centerTextF(&Montserrat_Medium_24, "Power chip not found", CX, CY + 20, C_TICK);
     return;
   }
   if (!b->present) {
-    centerText("NO BATTERY", CX, CY - 20, 4, C_IDLE);
-    centerText(b->vbusIn ? "Running on external power" : "Fit a 3.7 V cell to use this",
-               CX, CY + 25, 2, C_TICK);
+    centerTextF(&Montserrat_Bold_36, "NO BATTERY", CX, CY - 20, C_IDLE);
+    centerTextF(&Montserrat_Medium_24,
+                b->vbusIn ? "Running on external power" : "Fit a 3.7 V cell to use this", CX,
+                CY + 25, C_TICK);
     return;
   }
 
@@ -577,96 +705,26 @@ void drawBatteryScreen(const GaugeFrame &f) {
 
   char s[16];
   snprintf(s, sizeof(s), "%u%%", (unsigned)b->percent);
-  centerText(s, CX, CY + 20, 8, col);
+  centerTextF(&Montserrat_NumBold_80, s, CX, CY + 20, col);
 
   const char *state = b->full ? "FULL" : b->charging ? "CHARGING" : "ON BATTERY";
-  centerText(state, CX, CY + 85, 3, (b->full || b->charging) ? C_GOOD : C_TICK);
+  centerTextF(&Montserrat_Bold_28, state, CX, CY + 85, (b->full || b->charging) ? C_GOOD : C_TICK);
 
   snprintf(s, sizeof(s), "%u.%02u V", (unsigned)(b->millivolts / 1000), (unsigned)((b->millivolts % 1000) / 10));
-  centerText(s, CX, CY + 120, 3, C_TICK);
+  centerTextF(&Montserrat_Medium_24, s, CX, CY + 120, C_TICK);
 }
 
 // ---- music screen (what the phone is playing) --------------------------------------------
 
-constexpr int MUSIC_BUF = 56;       // room for a title plus "..."
-constexpr int MUSIC_MAX_W = 370;    // widest line, in pixels, that sits inside the round screen
-
-// Width in pixels of s in a GFX font.
-int fontTextWidth(const GFXfont *font, const char *s) {
-  int16_t x1, y1;
-  uint16_t w, h;
-  cv->setFont(font);
-  cv->setTextSize(1);
-  cv->getTextBounds(s, 0, 0, &x1, &y1, &w, &h);
-  cv->setFont((const GFXfont *)nullptr);
-  return (int)w;
-}
-
-// Text centred on cx with its baseline at baselineY, so lines with and without descenders
-// (g, y, p) still line up. centerTextF centres on the letters' own height instead.
-void baselineTextF(const GFXfont *font, const char *s, int cx, int baselineY, uint16_t col) {
-  int16_t x1, y1;
-  uint16_t w, h;
-  cv->setFont(font);
-  cv->setTextSize(1);
-  cv->setTextWrap(false);
-  cv->getTextBounds(s, 0, 0, &x1, &y1, &w, &h);
-  cv->setCursor(cx - (int)w / 2 - x1, baselineY);
-  cv->setTextColor(col);
-  cv->print(s);
-  cv->setFont((const GFXfont *)nullptr);
-}
-
-// Shortens s (capacity MUSIC_BUF) until s + "..." fits maxW pixels, then adds the "...".
-void ellipsize(const GFXfont *font, char *s, int maxW) {
-  char tmp[MUSIC_BUF + 4];
-  int len = (int)strlen(s);
-  while (len > 0) {
-    while (len > 0 && s[len - 1] == ' ') len--;
-    snprintf(tmp, sizeof(tmp), "%.*s...", len, s);
-    if (fontTextWidth(font, tmp) <= maxW) break;
-    len--;
-  }
-  snprintf(s, MUSIC_BUF, "%s", tmp);
-}
-
-// Splits s into at most maxLines lines no wider than maxW pixels, breaking at spaces where it
-// can. If text is left over, the last line ends in "...". Returns the number of lines.
-int wrapPx(const GFXfont *font, const char *s, int maxW, char lines[][MUSIC_BUF], int maxLines) {
-  int n = 0;
-  const char *p = s;
-  while (*p && n < maxLines) {
-    while (*p == ' ') p++;
-    if (!*p) break;
-    const int len = (int)strlen(p);
-    char tmp[MUSIC_BUF];
-    int fit = 0, lastWordEnd = 0;
-    for (int i = 1; i <= len && i < MUSIC_BUF - 1; i++) {
-      memcpy(tmp, p, i);
-      tmp[i] = 0;
-      if (fontTextWidth(font, tmp) > maxW) break;
-      fit = i;
-      if (p[i] == ' ' || p[i] == 0) lastWordEnd = i;
-    }
-    int cut = fit == len ? len : (lastWordEnd > 0 ? lastWordEnd : (fit > 0 ? fit : 1));
-    while (cut > 1 && p[cut - 1] == ' ') cut--;
-    memcpy(lines[n], p, cut);
-    lines[n][cut] = 0;
-    n++;
-    p += cut;
-  }
-  while (*p == ' ') p++;
-  if (*p && n > 0) ellipsize(font, lines[n - 1], maxW);
-  return n;
-}
+constexpr int MUSIC_MAX_W = 370;  // widest line, in pixels, that sits inside the round screen
 
 // How the current track is laid out. Worked out only when the track changes, because
 // measuring text a character at a time is too slow to repeat every frame.
 struct MusicLayout {
   bool big = true;  // short title: one line in the large font
   int n = 0;
-  char lines[2][MUSIC_BUF] = {{0}, {0}};
-  char artist[MUSIC_BUF] = {0};
+  char lines[2][TEXT_BUF] = {{0}, {0}};
+  char artist[TEXT_BUF] = {0};
 };
 
 void layoutMusic(const MusicInfo &m, MusicLayout &out) {
@@ -674,12 +732,12 @@ void layoutMusic(const MusicInfo &m, MusicLayout &out) {
   if (fontTextWidth(&Montserrat_Bold_36, m.title) <= MUSIC_MAX_W) {
     out.big = true;
     out.n = 1;
-    snprintf(out.lines[0], MUSIC_BUF, "%s", m.title);
+    snprintf(out.lines[0], TEXT_BUF, "%s", m.title);
   } else {
     out.big = false;
     out.n = wrapPx(&Montserrat_Bold_28, m.title, MUSIC_MAX_W, out.lines, 2);
   }
-  snprintf(out.artist, MUSIC_BUF, "%s", m.artist);
+  snprintf(out.artist, TEXT_BUF, "%s", m.artist);
   if (fontTextWidth(&Montserrat_Medium_24, out.artist) > MUSIC_MAX_W) {
     ellipsize(&Montserrat_Medium_24, out.artist, MUSIC_MAX_W);
   }
@@ -746,7 +804,7 @@ void drawEngineBanner(const GaugeFrame &f) {
   const int bw = 300, bh = 50;
   const int bx = CX - bw / 2, by = CY - 168;
   cv->fillRoundRect(bx, by, bw, bh, 12, C_RED);
-  centerText(hot ? "OVERHEATING" : "LOW VOLTAGE", CX, by + bh / 2, 3, C_NORMAL);
+  centerTextF(&Montserrat_Bold_28, hot ? "OVERHEATING" : "LOW VOLTAGE", CX, by + bh / 2, C_NORMAL);
 }
 
 // Brightness bar: one block per level, lit up to the current one. Shown briefly after a swipe.
@@ -756,7 +814,7 @@ void drawBrightnessPopup(uint8_t level, uint8_t levels) {
   cv->fillRoundRect(bx, by, bw, bh, 18, C_BLACK);
   cv->drawRoundRect(bx, by, bw, bh, 18, C_NORMAL);
   cv->drawRoundRect(bx + 1, by + 1, bw - 2, bh - 2, 17, C_NORMAL);
-  centerText("BRIGHTNESS", CX, by + 30, 2, C_TICK);
+  centerTextF(&Montserrat_SemiBold_18, "BRIGHTNESS", CX, by + 30, C_TICK);
   const int gap = 8, blockW = (bw - 60 - gap * (levels - 1)) / levels;
   int x = bx + 30;
   for (int i = 0; i < levels; i++) {
@@ -774,8 +832,8 @@ void drawWarmedUpPopup() {
   cv->fillRoundRect(bx, by, bw, bh, 18, C_BLACK);
   cv->drawRoundRect(bx, by, bw, bh, 18, C_GOOD);
   cv->drawRoundRect(bx + 1, by + 1, bw - 2, bh - 2, 17, C_GOOD);
-  centerText("ENGINE", CX, by + 30, 2, C_GOOD);
-  centerText("WARMED UP", CX, by + 78, 4, C_NORMAL);
+  centerTextF(&Montserrat_SemiBold_18, "ENGINE", CX, by + 30, C_GOOD);
+  centerTextF(&Montserrat_Bold_36, "WARMED UP", CX, by + 78, C_NORMAL);
 }
 
 // ---- retro analogue rev counter --------------------------------------------------------
@@ -890,7 +948,7 @@ void drawRetro(const GaugeFrame &f, float rpm, bool live, bool ringOn, uint16_t 
     snprintf(g, sizeof(g), "%u", (unsigned)f.gear);
     centerTextF(&FreeSerifBold12pt7b, g, CX, CY + 143, C_CREAM);
   } else if (!live) {
-    drawStatus(f.state, CY + 143);
+    drawStatusRetro(f.state, CY + 143);
   }
   if (f.clockText != nullptr) {
     centerTextF(&FreeMonoBold9pt7b, f.clockText, CX, CY + 185, C_CREAM_DIM);
@@ -935,12 +993,12 @@ void gaugeDraw(const GaugeFrame &f) {
       // Small RPM readout above, big speed in the middle.
       if (live) snprintf(num, sizeof(num), "%d", shownRpm);
       else snprintf(num, sizeof(num), "---");
-      centerText(num, CX, CY - 85, 4, colorForRpm(rpm, live));
-      centerText("RPM", CX, CY - 50, 2, C_TICK);
+      centerTextF(&Montserrat_NumBold_40, num, CX, CY - 85, colorForRpm(rpm, live));
+      centerTextF(&Montserrat_SemiBold_18, "RPM", CX, CY - 50, C_TICK);
       speedText(num, sizeof(num), f.speedMph, live);
-      centerText(num, CX, CY + 20, 10, live ? C_NORMAL : C_IDLE);
-      centerText("MPH", CX, CY + 90, 3, C_TICK);
-      if (live) drawGear(f.gear, CX + 125, CY + 20, 6);  // right of the speed, inside the arc
+      centerTextF(&Montserrat_NumBold_100, num, CX, CY + 20, live ? C_NORMAL : C_IDLE);
+      centerTextF(&Montserrat_Medium_24, "MPH", CX, CY + 90, C_TICK);
+      if (live) drawGear(f.gear, CX + 102, CY + 20, 6);  // right of the speed, clear of the arc's "7"
       drawStatus(f.state, CY + 125);
       break;
     }
@@ -948,17 +1006,17 @@ void gaugeDraw(const GaugeFrame &f) {
       drawArc(rpm, live);
       if (live) snprintf(num, sizeof(num), "%d", shownRpm);
       else snprintf(num, sizeof(num), "---");
-      centerText(num, CX, CY - 5, 8, colorForRpm(rpm, live));
-      centerText("RPM", CX, CY + 60, 3, C_TICK);
+      centerTextF(&Montserrat_NumBold_80, num, CX, CY - 5, colorForRpm(rpm, live));
+      centerTextF(&Montserrat_Medium_24, "RPM", CX, CY + 60, C_TICK);
       if (live) drawGear(f.gear, CX, CY + 118, 6);  // under RPM
       drawStatus(f.state, CY + 115);
       break;
     }
     case GaugeScreen::SpeedOnly: {
       speedText(num, sizeof(num), f.speedMph, live);
-      centerText(num, CX, CY - 10, 15, live ? C_NORMAL : C_IDLE);
-      centerText("MPH", CX, CY + 95, 4, C_TICK);
-      if (live) drawGear(f.gear, CX, CY + 140, 4);  // under MPH
+      centerTextF(&Montserrat_NumBold_150, num, CX, CY - 20, live ? C_NORMAL : C_IDLE);
+      centerTextF(&Montserrat_Bold_28, "MPH", CX, CY + 85, C_TICK);
+      if (live) drawGear(f.gear, CX, CY + 130, 4);  // under MPH
       drawStatus(f.state, CY + 150);
       break;
     }
@@ -989,7 +1047,7 @@ void gaugeDraw(const GaugeFrame &f) {
 
   // Clock in the open gap at the bottom, below the ends of the arc (retro draws its own).
   if (f.clockText != nullptr && f.screen != GaugeScreen::Retro) {
-    centerText(f.clockText, CX, CY + 180, 3, C_TICK);
+    centerTextF(&Montserrat_NumMedium_30, f.clockText, CX, CY + 180, C_TICK);
   }
 
   // Engine warning banner (the Engine screen shows warnings itself).
@@ -1002,8 +1060,8 @@ void gaugeDraw(const GaugeFrame &f) {
     cv->fillRoundRect(bx, by, bw, bh, 18, C_BLACK);
     cv->drawRoundRect(bx, by, bw, bh, 18, alertCol);
     cv->drawRoundRect(bx + 1, by + 1, bw - 2, bh - 2, 17, alertCol);
-    centerText(alertTitle(f.alertType), CX, by + 30, 2, alertCol);
-    centerText(f.alertText, CX, by + 78, 4, C_NORMAL);
+    centerTextF(&Montserrat_SemiBold_18, alertTitle(f.alertType), CX, by + 30, alertCol);
+    centerTextF(&Montserrat_Bold_36, f.alertText, CX, by + 78, C_NORMAL);
   } else if (f.navPopup && f.nav != nullptr && f.screen != GaugeScreen::Nav) {
     drawNavPopup(*f.nav);
   } else if (f.warmedUp && f.screen != GaugeScreen::Engine) {

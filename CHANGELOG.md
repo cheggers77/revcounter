@@ -1,0 +1,33 @@
+# Changelog
+
+## 1.1.0
+
+Not yet tested on the bike. The firmware and app compile, but none of this has run on the
+board, the phone or the Street Twin.
+
+### New
+- **Engine screen:** coolant temperature (OBD PID 05) and battery voltage (PID 42), with
+  "warming up" and "warmed up" messages, a warm-up bar, and overheat (110 C) and low-voltage
+  (below 12.5 V while running) warnings.
+- **Music screen:** shows what the phone is playing (title, artist, play or pause) using the
+  phone's media sessions. Display only, no controls yet.
+- **Battery screen:** the gauge board's own lithium cell (charge, charging state, voltage),
+  read from the AXP2101 power chip.
+- **Touch:** tap the right half of the screen for the next screen, the left half for the
+  previous one. Swipe up or down to change the brightness (5 levels, saved).
+- **App renamed to BikeStat Relay**, with a new launcher icon. The package name is unchanged,
+  so it installs over the old app.
+
+### Changed
+- All screens except the retro dial use Montserrat fonts (generated with `tools/gfxfont.py`).
+- Brighter greys and blues and solid red warning banners, for sunlight.
+- Redline set to 6000 rpm (the rev limiter is 7000).
+- Gear box on the speed and revs screen moved so it no longer sits on the "7".
+
+### Needs
+- Reflash the gauge (`pio run -t upload` in `firmware/`) and install the new APK.
+- Notification access in the app is used for alerts, navigation and now the music screen.
+
+## 1.0.0
+
+Rev counter with speed, gear, trip, weather, Google Maps navigation and WhatsApp / call alerts.
