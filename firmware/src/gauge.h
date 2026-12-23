@@ -58,3 +58,4 @@ struct GaugeFrame {
 bool gaugeBegin();
 void gaugeDraw(const GaugeFrame &f);
 void gaugeSetBrightness(uint8_t value);  // 0..255, AMOLED brightness
+void gaugeSetLightMode(bool light);      // false = dark theme (default), true = light theme

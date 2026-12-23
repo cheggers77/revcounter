@@ -240,7 +240,10 @@ BLE sniffer.
 - Only RPM (PID 0C), speed (PID 0D), coolant temperature (PID 05) and battery voltage (PID 42)
   are read. Other PIDs could be added in `ElmRpmReader`.
 - Touch: tap the right half = next screen, left half = previous, swipe up = brighter, swipe
-  down = dimmer (5 levels, a bar shows for 1.5 s, the level is saved across power cycles).
+  down = dimmer (5 levels, a bar shows for 1.5 s, the level is saved across power cycles),
+  press and hold about 1.2 s = switch between dark and light mode (also saved). Light mode
+  uses dark text on an off-white background; the retro dial stays dark. A bright full-white
+  AMOLED screen uses more power and gets warmer than the dark theme.
   It has not been tested on the board. If left/right is reversed or acts as up/down, set
   `TOUCH_FLIP_X` or `TOUCH_SWAP_XY` in `config.h`; if swiping up dims, set `TOUCH_FLIP_Y`.
   Taps and swipes are printed on the serial monitor to help with that.

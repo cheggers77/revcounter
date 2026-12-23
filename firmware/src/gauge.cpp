@@ -45,19 +45,64 @@ constexpr float R_IN = 175.0f;
 constexpr uint16_t rgb(uint8_t r, uint8_t g, uint8_t b) {
   return ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3);
 }
-constexpr uint16_t C_BLACK = 0x0000;
-// Palette chosen to stay readable in direct sunlight: greys are kept light, and the blues
-// (which look dull outdoors) are lifted towards cyan / light blue.
-constexpr uint16_t C_OFF = rgb(45, 45, 52);
-constexpr uint16_t C_NORMAL = rgb(245, 245, 245);
-constexpr uint16_t C_SHIFT = rgb(255, 170, 0);
-constexpr uint16_t C_RED = rgb(255, 70, 50);
-constexpr uint16_t C_IDLE = rgb(165, 165, 175);
-constexpr uint16_t C_TICK = rgb(215, 215, 225);   // labels and secondary text
-constexpr uint16_t C_DIM = rgb(115, 115, 125);    // the road not taken, on nav arrows
-constexpr uint16_t C_ALERT = rgb(60, 235, 120);   // WhatsApp green
-constexpr uint16_t C_CALL = rgb(100, 205, 255);   // phone call blue
-constexpr uint16_t C_NAV = rgb(70, 235, 245);     // navigation teal
+constexpr uint16_t C_WHITE = rgb(255, 255, 255);  // text on solid red / green banners
+
+// Theme colours. These change between dark and light mode (see setTheme), so they are
+// plain variables, not constants. C_BLACK is the screen background in either mode.
+// Dark mode is chosen to stay readable in direct sunlight: greys are kept light, and the
+// blues (which look dull outdoors) are lifted towards cyan / light blue.
+uint16_t C_BLACK = 0x0000;
+uint16_t C_OFF = rgb(45, 45, 52);
+uint16_t C_NORMAL = rgb(245, 245, 245);
+uint16_t C_SHIFT = rgb(255, 170, 0);
+uint16_t C_RED = rgb(255, 70, 50);
+uint16_t C_IDLE = rgb(165, 165, 175);
+uint16_t C_TICK = rgb(215, 215, 225);   // labels and secondary text
+uint16_t C_DIM = rgb(115, 115, 125);    // the road not taken, on nav arrows
+uint16_t C_ALERT = rgb(60, 235, 120);   // WhatsApp green
+uint16_t C_CALL = rgb(100, 205, 255);   // phone call blue
+uint16_t C_NAV = rgb(70, 235, 245);     // navigation teal
+uint16_t C_RAIN = rgb(130, 195, 255);
+uint16_t C_ICE = rgb(150, 235, 255);
+uint16_t C_GOOD = rgb(110, 230, 130);
+bool g_light = false;
+
+// Light mode: dark text on an off-white background. The accent colours are darker than in
+// dark mode, because amber and light green are hard to read on white.
+void setTheme(bool light) {
+  g_light = light;
+  if (light) {
+    C_BLACK = rgb(246, 246, 242);
+    C_OFF = rgb(214, 214, 220);
+    C_NORMAL = rgb(18, 18, 22);
+    C_SHIFT = rgb(222, 118, 0);
+    C_RED = rgb(210, 30, 25);
+    C_IDLE = rgb(120, 120, 130);
+    C_TICK = rgb(62, 62, 72);
+    C_DIM = rgb(160, 160, 170);
+    C_ALERT = rgb(0, 150, 70);
+    C_CALL = rgb(0, 110, 200);
+    C_NAV = rgb(0, 135, 155);
+    C_RAIN = rgb(20, 100, 200);
+    C_ICE = rgb(0, 125, 165);
+    C_GOOD = rgb(20, 140, 55);
+  } else {
+    C_BLACK = 0x0000;
+    C_OFF = rgb(45, 45, 52);
+    C_NORMAL = rgb(245, 245, 245);
+    C_SHIFT = rgb(255, 170, 0);
+    C_RED = rgb(255, 70, 50);
+    C_IDLE = rgb(165, 165, 175);
+    C_TICK = rgb(215, 215, 225);
+    C_DIM = rgb(115, 115, 125);
+    C_ALERT = rgb(60, 235, 120);
+    C_CALL = rgb(100, 205, 255);
+    C_NAV = rgb(70, 235, 245);
+    C_RAIN = rgb(130, 195, 255);
+    C_ICE = rgb(150, 235, 255);
+    C_GOOD = rgb(110, 230, 130);
+  }
+}
 
 // Retro screen palette: cream markings on black, red-orange needle, chrome bezel.
 constexpr uint16_t C_CREAM = rgb(240, 230, 200);
@@ -514,14 +559,15 @@ void drawNavPopup(const NavInfo &n) {
 
 // ---- weather screen -----------------------------------------------------------------
 
-constexpr uint16_t C_RAIN = rgb(130, 195, 255);
-constexpr uint16_t C_ICE = rgb(150, 235, 255);
-constexpr uint16_t C_GOOD = rgb(110, 230, 130);
-
 // Meteocons icon (pre-blended onto black), centred on (cx, cy).
 void drawWeatherIcon(uint8_t code, bool isDay, int cx, int cy) {
   // Arduino_GFX takes a non-const pointer here but only reads it; the icons live in flash.
   uint16_t *bmp = const_cast<uint16_t *>(WEATHER_ICONS[weatherIconId(code, isDay)]);
+  // The icons are pre-blended onto black, so in light mode they sit on a dark rounded tile.
+  if (g_light) {
+    const int half = WEATHER_ICON_SIZE / 2;  // same size as the icon, so it clears the text
+    cv->fillRoundRect(cx - half, cy - half, 2 * half, 2 * half, 28, 0x0000);
+  }
   cv->draw16bitRGBBitmap(cx - WEATHER_ICON_SIZE / 2, cy - WEATHER_ICON_SIZE / 2, bmp,
                          WEATHER_ICON_SIZE, WEATHER_ICON_SIZE);
 }
@@ -804,7 +850,7 @@ void drawEngineBanner(const GaugeFrame &f) {
   const int bw = 300, bh = 50;
   const int bx = CX - bw / 2, by = CY - 168;
   cv->fillRoundRect(bx, by, bw, bh, 12, C_RED);
-  centerTextF(&Montserrat_Bold_28, hot ? "OVERHEATING" : "LOW VOLTAGE", CX, by + bh / 2, C_NORMAL);
+  centerTextF(&Montserrat_Bold_28, hot ? "OVERHEATING" : "LOW VOLTAGE", CX, by + bh / 2, C_WHITE);
 }
 
 // Brightness bar: one block per level, lit up to the current one. Shown briefly after a swipe.
@@ -970,7 +1016,13 @@ bool gaugeBegin() {
   return true;
 }
 
+void gaugeSetLightMode(bool light) { setTheme(light); }
+
 void gaugeDraw(const GaugeFrame &f) {
+  // The retro dial is always dark (black face, cream markings), even in light mode.
+  const bool lightMode = g_light;
+  if (lightMode && f.screen == GaugeScreen::Retro) setTheme(false);
+
   const uint16_t alertCol = (f.alertType == ALERT_CALL) ? C_CALL : C_ALERT;
   const bool live = (f.state == GaugeState::Live || f.state == GaugeState::Demo);
   float rpm = live ? f.rpm : 0;
@@ -998,7 +1050,7 @@ void gaugeDraw(const GaugeFrame &f) {
       speedText(num, sizeof(num), f.speedMph, live);
       centerTextF(&Montserrat_NumBold_100, num, CX, CY + 20, live ? C_NORMAL : C_IDLE);
       centerTextF(&Montserrat_Medium_24, "MPH", CX, CY + 90, C_TICK);
-      if (live) drawGear(f.gear, CX + 102, CY + 20, 6);  // right of the speed, clear of the arc's "7"
+      if (live) drawGear(f.gear, CX + 98, CY + 20, 6);  // right of the speed, clear of the arc's "7"
       drawStatus(f.state, CY + 125);
       break;
     }
@@ -1071,4 +1123,5 @@ void gaugeDraw(const GaugeFrame &f) {
   if (f.brightLevel > 0) drawBrightnessPopup(f.brightLevel, f.brightLevels);
 
   cv->flush();
+  if (lightMode && f.screen == GaugeScreen::Retro) setTheme(true);
 }

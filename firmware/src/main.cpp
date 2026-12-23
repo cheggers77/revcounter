@@ -23,6 +23,19 @@ static const uint8_t BRIGHT_COUNT = sizeof(BRIGHT_LEVELS) / sizeof(BRIGHT_LEVELS
 static uint8_t brightIdx = BRIGHT_COUNT - 1;
 static uint32_t brightPopupUntil = 0;
 
+// Dark / light mode: press and hold on the touch screen to switch. Saved across power cycles.
+static bool lightMode = false;
+
+static void toggleTheme() {
+  lightMode = !lightMode;
+  gaugeSetLightMode(lightMode);
+  Preferences p;
+  if (p.begin("gauge", false)) {
+    p.putBool("light", lightMode);
+    p.end();
+  }
+}
+
 static void applyBrightness(bool save) {
   gaugeSetBrightness(BRIGHT_LEVELS[brightIdx]);
   if (save) {
@@ -67,16 +80,19 @@ void setup() {
     if (p.begin("gauge", true)) {
       const uint8_t saved = p.getUChar("bright", BRIGHT_COUNT - 1);
       if (saved < BRIGHT_COUNT) brightIdx = saved;
+      lightMode = p.getBool("light", false);
       p.end();
     }
     applyBrightness(false);
+    gaugeSetLightMode(lightMode);
   }
   Clock::begin();  // also starts the I2C bus that touch uses
   Touch::begin();
   Battery::begin();
   RpmLink::begin();
   Serial.println("Rev counter ready. BOOT: short = next screen, long = demo mode. "
-                 "Touch: tap right/left half = next/previous, swipe up/down = brightness.");
+                 "Touch: tap right/left half = next/previous, swipe up/down = brightness, "
+                 "hold = dark/light mode.");
 }
 
 void loop() {
@@ -101,6 +117,9 @@ void loop() {
       if (brightIdx > 0) brightIdx--;
       applyBrightness(true);
       brightPopupUntil = now + BRIGHT_POPUP_MS;
+      break;
+    case Touch::Event::ToggleTheme:
+      toggleTheme();
       break;
     default:
       break;

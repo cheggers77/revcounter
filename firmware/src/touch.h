@@ -4,11 +4,12 @@
 // Touch screen (CST9217):
 //  - tap the right half for the next screen, the left half for the previous one
 //  - swipe up for brighter, swipe down for dimmer
+//  - press and hold (about 1.2 s) without moving to switch between dark and light mode
 // Only whole gestures count (finger down, move or not, finger up), so a hand resting on the
 // gauge or a long smear does nothing.
 namespace Touch {
 
-enum class Event : uint8_t { None, Next, Prev, BrightUp, BrightDown };
+enum class Event : uint8_t { None, Next, Prev, BrightUp, BrightDown, ToggleTheme };
 
 // Call after Wire has been started (Clock::begin does that). Returns false if the
 // controller did not answer; the gauge then just works with the BOOT button.

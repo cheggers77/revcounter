@@ -54,7 +54,7 @@ bool begin() {
   pinMode(TP_INT, INPUT_PULLUP);
   attachInterrupt(digitalPinToInterrupt(TP_INT), onTouchIrq, FALLING);
   g_ok = true;
-  Serial.println("Touch: ready (tap right/left half = next/previous screen, swipe up/down = brightness)");
+  Serial.println("Touch: ready (tap right/left half = next/previous screen, swipe up/down = brightness, hold = dark/light)");
   return true;
 }
 
@@ -93,7 +93,13 @@ Event poll(uint32_t now) {
     const bool isTap = held <= TOUCH_TAP_MAX_MS && dx <= TOUCH_TAP_SLOP && dy <= TOUCH_TAP_SLOP;
     // A swipe is mostly vertical: far enough, and at least twice as far up/down as sideways.
     const bool isSwipe = held <= TOUCH_SWIPE_MAX_MS && dy >= TOUCH_SWIPE_MIN && dy >= 2 * dx;
+    const bool isLong = held >= TOUCH_LONG_MS && dx <= TOUCH_TAP_SLOP && dy <= TOUCH_TAP_SLOP;
     if (now - g_lastEventAt < TOUCH_DEBOUNCE_MS) return Event::None;
+    if (isLong) {
+      g_lastEventAt = now;
+      Serial.println("Touch: long press, switching dark / light mode");
+      return Event::ToggleTheme;
+    }
     if (isTap) {
       g_lastEventAt = now;
       Serial.printf("Touch: tap at x=%d y=%d\n", g_x0, g_y0);

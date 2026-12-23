@@ -17,6 +17,7 @@
 #define TOUCH_FLIP_Y        0    // set to 1 if swiping up makes it dimmer
 #define TOUCH_SWIPE_MIN    70    // pixels of vertical travel that count as a swipe
 #define TOUCH_SWIPE_MAX_MS 1500  // slower than this is not a swipe
+#define TOUCH_LONG_MS     1200   // press and hold this long (not moving) to switch dark / light
 #define BRIGHT_POPUP_MS   1500   // how long the brightness bar stays on screen
 #define TOUCH_TAP_MAX_MS  600    // longer than this is a hold, not a tap
 #define TOUCH_TAP_SLOP     40    // pixels the finger may move and still be a tap

@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.0
+
+- **Light mode:** press and hold on the touch screen for about 1.2 s to switch between dark
+  and light mode (dark text on an off-white background). The choice is saved. The retro dial
+  stays dark in both modes, and weather icons sit on a dark tile in light mode.
+- Gear box on the speed and revs screen moved slightly left, clear of the "7" on the arc.
+- The phone app is unchanged apart from its version number.
+
 ## 1.1.0
 
 Not yet tested on the bike. The firmware and app compile, but none of this has run on the
