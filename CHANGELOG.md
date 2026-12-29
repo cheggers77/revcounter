@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Retro dial:** the speed window is bigger (24-point FreeMono Bold digits, 124 x 52 pixels),
+  and the MPH label, gear circle and clock moved down to make room. With the needle at 0 rpm
+  its tip passes through the window's top-left corner.
+
 ## 1.2.0
 
 - **Light mode:** press and hold on the touch screen for about 1.2 s to switch between dark

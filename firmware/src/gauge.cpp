@@ -5,6 +5,7 @@
 
 #include "config.h"
 #include "fonts/FreeMonoBold12pt7b.h"
+#include "fonts/FreeMonoBold24pt7b.h"
 #include "fonts/FreeMonoBold9pt7b.h"
 #include "fonts/FreeSerifBold12pt7b.h"
 #include "fonts/FreeSerifBold18pt7b.h"
@@ -932,7 +933,7 @@ void retroDial() {
 
 // Speed in a three-drum "odometer" window, leading zeros dimmed (e.g. 038).
 void retroOdometer(float speedMph, bool live, int cx, int cy) {
-  const int cellW = 34, w = cellW * 3 + 6, h = 40;
+  const int cellW = 40, w = cellW * 3 + 4, h = 52;  // as wide as the gap below the needle allows
   const int x0 = cx - w / 2, y0 = cy - h / 2;
   cv->fillRoundRect(x0, y0, w, h, 6, C_ODO_BG);
   cv->drawRoundRect(x0, y0, w, h, 6, C_CHROME_MID);
@@ -948,7 +949,7 @@ void retroOdometer(float speedMph, bool live, int cx, int cy) {
   for (int i = 0; i < 3; i++) {
     char c[2] = {have ? d[i] : '-', 0};
     const bool leadingZero = have && d[i] == '0' && i < 2 && (i == 0 || d[0] == '0');
-    centerTextF(&FreeMonoBold12pt7b, c, x0 + 3 + i * cellW + cellW / 2, cy,
+    centerTextF(&FreeMonoBold24pt7b, c, x0 + 3 + i * cellW + cellW / 2, cy,
                 (!have || leadingZero) ? C_CREAM_DIM : C_CREAM);
   }
 }
@@ -983,21 +984,21 @@ void drawRetro(const GaugeFrame &f, float rpm, bool live, bool ringOn, uint16_t 
 
   // Everything below the hub sits in the open gap at the bottom of the dial, where the
   // needle never goes (0 rpm is at 135 degrees, 8000 at 45).
-  retroOdometer(f.speedMph, live, CX, CY + 72);
-  centerTextF(&FreeSerifItalic9pt7b, "MPH", CX, CY + 106, C_CREAM_DIM);
+  retroOdometer(f.speedMph, live, CX, CY + 88);
+  centerTextF(&FreeSerifItalic9pt7b, "MPH", CX, CY + 128, C_CREAM_DIM);
 
   if (live && f.gear > 0) {
-    cv->fillCircle(CX, CY + 143, 21, C_ODO_BG);
-    cv->drawCircle(CX, CY + 143, 21, C_CHROME_MID);
-    cv->drawCircle(CX, CY + 143, 20, C_CHROME_LO);
+    cv->fillCircle(CX, CY + 163, 21, C_ODO_BG);
+    cv->drawCircle(CX, CY + 163, 21, C_CHROME_MID);
+    cv->drawCircle(CX, CY + 163, 20, C_CHROME_LO);
     char g[3];
     snprintf(g, sizeof(g), "%u", (unsigned)f.gear);
-    centerTextF(&FreeSerifBold12pt7b, g, CX, CY + 143, C_CREAM);
+    centerTextF(&FreeSerifBold12pt7b, g, CX, CY + 163, C_CREAM);
   } else if (!live) {
-    drawStatusRetro(f.state, CY + 143);
+    drawStatusRetro(f.state, CY + 163);
   }
   if (f.clockText != nullptr) {
-    centerTextF(&FreeMonoBold9pt7b, f.clockText, CX, CY + 185, C_CREAM_DIM);
+    centerTextF(&FreeMonoBold9pt7b, f.clockText, CX, CY + 199, C_CREAM_DIM);
   }
 
   retroNeedle(rpm);  // last, so it sweeps over the markings
