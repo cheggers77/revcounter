@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.3.0
 
 - **Smoother, quicker needle** (needs the new app and a reflashed gauge):
   - The app now asks Android for a fast Bluetooth connection, and sends each RPM reading to
