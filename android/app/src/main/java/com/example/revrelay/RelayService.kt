@@ -605,6 +605,7 @@ class RelayService : Service() {
         var lastWeatherSend = 0L
         var lastTripSend = 0L
         var lastEngineSend = 0L
+        var sentRpmAt = 0L   // time of the newest RPM reading already sent to the gauge
         while (run) {
             if (!link.connected) {
                 RelayState.esp = "Searching for gauge..."
@@ -622,10 +623,10 @@ class RelayService : Service() {
             val fresh = now - latestAt < STALE_MS
             val speed = currentSpeedKmh(now)
             val gear = updateGear(now, fresh)
-            // One write per 100 ms loop, in priority order:
+            // One write per 20 ms loop, in priority order:
             //  1. an alert (message / call),
             //  2. navigation when it changed, or every 2 s while a route is active (keep-alive),
-            //  3. bike data (time rides along),
+            //  3. bike data, sent as soon as a new RPM reading arrives (time rides along),
             //  4. time only, once a second, so the clock is set without the bike adapter.
             val alert = AlertBus.take()
             val (navVersion, nav) = NavBus.snapshot()
@@ -653,7 +654,12 @@ class RelayService : Service() {
                         Alert.CLEAR -> "Call ended / answered"
                         else -> "WhatsApp: ${alert.text}"
                     }
-                    if (fresh) link.send(latestRpm, speed, alert, gear) else link.send(-1, -1, alert)
+                    if (fresh) {
+                        sentRpmAt = latestAt
+                        link.send(latestRpm, speed, alert, gear)
+                    } else {
+                        link.send(-1, -1, alert)
+                    }
                 }
                 navDue -> {
                     sentNavVersion = navVersion
@@ -678,7 +684,12 @@ class RelayService : Service() {
                     lastWeatherSend = now
                     link.sendWeather(weather)
                 }
-                fresh -> link.send(latestRpm, speed, gear = gear)
+                // Only when there is a new reading: the gauge works out how fast the revs are
+                // changing from the time between readings, so repeats would confuse it.
+                fresh && latestAt != sentRpmAt -> {
+                    sentRpmAt = latestAt
+                    link.send(latestRpm, speed, gear = gear)
+                }
                 now - lastTimeOnly >= 1000 -> {
                     lastTimeOnly = now
                     link.send(-1, -1)
@@ -689,7 +700,7 @@ class RelayService : Service() {
                 link.close()
                 RelayState.esp = "Gauge connection lost"
             }
-            sleepQuiet(100)
+            sleepQuiet(20)
         }
         link.close()
     }

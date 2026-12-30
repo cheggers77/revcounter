@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **Smoother, quicker needle** (needs the new app and a reflashed gauge):
+  - The app now asks Android for a fast Bluetooth connection, and sends each RPM reading to
+    the gauge as soon as it arrives (every 20 ms check) instead of on a 100 ms timer. A
+    write that Android refuses as busy is retried once before the link is treated as lost.
+  - The gauge works out how fast the revs are changing from the last two readings and carries
+    that on for a short way (at most 100 rpm past the newest reading), then eases the needle
+    with a filter based on elapsed time, not on frame count. See `RPM_*` in `config.h`.
+  - Frame target raised from 30 to about 50 fps. The serial monitor prints the real frame
+    rate and draw time every 5 s.
+  - Not changed: how fast the app reads RPM from the adapter (about 6 readings a second).
 - **Retro dial:** the speed window is bigger (24-point FreeMono Bold digits, 124 x 52 pixels),
   and the MPH label, gear circle and clock moved down to make room. With the needle at 0 rpm
   its tip passes through the window's top-left corner.

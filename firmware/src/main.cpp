@@ -68,6 +68,46 @@ static void handleButton(uint32_t now) {
   }
 }
 
+// ---- RPM smoothing ---------------------------------------------------------------------
+// The phone sends a new reading a few times a second. Drawing each one as it arrives would
+// make the needle step. Instead the gauge works out how fast the revs are changing from the
+// last two readings and carries that on from the newest reading up to "now" (plus a small
+// lead, because a reading is already a little old when it arrives). The needle then eases
+// towards that point.
+static uint32_t rpmSampleMs = 0;  // when the newest reading arrived (0 = none yet)
+static float rpmSample = 0;
+static float rpmSlope = 0;        // revs per millisecond
+
+static float predictRpm(uint32_t now, uint32_t sampleMs, float rpm) {
+  if (sampleMs != rpmSampleMs) {
+    const uint32_t dt = sampleMs - rpmSampleMs;
+    float slope = 0;
+    if (rpmSampleMs != 0 && dt >= 20 && dt <= 400) {
+      const float change = rpm - rpmSample;
+      // Small changes between readings count as steady, so idle jitter does not become movement.
+      if (fabsf(change) > RPM_SLOPE_DEADBAND) slope = change / (float)dt;
+      if (slope > 12.0f) slope = 12.0f;  // 12 rpm/ms is faster than the engine can rev
+      if (slope < -12.0f) slope = -12.0f;
+    }
+    rpmSlope = 0.5f * rpmSlope + 0.5f * slope;
+    rpmSample = rpm;
+    rpmSampleMs = sampleMs;
+  }
+  float since = (float)(int32_t)(now - rpmSampleMs);
+  if (since < 0) since = 0;  // the reading arrived a moment after this frame started
+  float ahead = since + RPM_LEAD_MS;
+  if (ahead > RPM_EXTRAP_MAX_MS) ahead = RPM_EXTRAP_MAX_MS;
+  // Carry on at most RPM_LEAD_MAX_RPM past the reading. Without this limit the needle would
+  // overshoot (past the shift light or redline) when a hard pull ends between two readings.
+  float lead = rpmSlope * ahead;
+  if (lead > RPM_LEAD_MAX_RPM) lead = RPM_LEAD_MAX_RPM;
+  if (lead < -RPM_LEAD_MAX_RPM) lead = -RPM_LEAD_MAX_RPM;
+  float r = rpmSample + lead;
+  if (r < 0) r = 0;
+  if (r > MAX_RPM) r = MAX_RPM;
+  return r;
+}
+
 void setup() {
   Serial.begin(115200);
   pinMode(BOOT_BUTTON, INPUT_PULLUP);
@@ -148,19 +188,29 @@ void loop() {
       state = GaugeState::NoData;
     } else {
       state = GaugeState::Live;
-      targetRpm = RpmLink::rpm();
+      targetRpm = predictRpm(now, last, (float)RpmLink::rpm());
       int kmh = RpmLink::speedKmh();
       if (kmh >= 0) targetMph = kmh * 0.621371f;
     }
   }
 
-  // Light smoothing so the display doesn't jitter between 10 Hz updates.
-  shownRpm += (targetRpm - shownRpm) * 0.35f;
+  if (state != GaugeState::Live) {
+    rpmSampleMs = 0;  // forget the slope, so the next reading starts clean
+    rpmSlope = 0;
+  }
+
+  // Ease the shown values towards the targets. The filter depends on the time since the last
+  // frame, not on the frame rate, so the needle moves the same at 20 or 40 fps.
+  static uint32_t lastFilterMs = 0;
+  float dtMs = lastFilterMs ? (float)(now - lastFilterMs) : (float)FRAME_MS;
+  lastFilterMs = now;
+  if (dtMs > 200.0f) dtMs = 200.0f;
+  shownRpm += (targetRpm - shownRpm) * (1.0f - expf(-dtMs / RPM_FILTER_MS));
   if (targetMph < 0) {
     shownMph = -1;
   } else {
     if (shownMph < 0) shownMph = targetMph;
-    shownMph += (targetMph - shownMph) * 0.35f;
+    shownMph += (targetMph - shownMph) * (1.0f - expf(-dtMs / SPEED_FILTER_MS));
   }
   // Time from the phone (sent even when the bike adapter is not connected).
   uint32_t epoch, rxMs;
@@ -313,5 +363,20 @@ void loop() {
   f.nav = navActive ? &nav : nullptr;
   // Pop up on the other screens when the next turn is close.
   f.navPopup = navActive && nav.metres != 0xFFFF && nav.metres <= NAV_POPUP_M;
+  const uint32_t drawStart = millis();
   gaugeDraw(f);
+
+  // Frame rate report on the serial monitor, every 5 s.
+  static uint32_t statFrames = 0, statDrawMs = 0, statSince = 0;
+  statFrames++;
+  statDrawMs += millis() - drawStart;
+  if (statSince == 0) statSince = now;
+  if (now - statSince >= 5000) {
+    Serial.printf("Display: %u fps, draw %u ms per frame\n",
+                  (unsigned)(statFrames * 1000UL / (now - statSince)),
+                  (unsigned)(statDrawMs / statFrames));
+    statSince = now;
+    statFrames = 0;
+    statDrawMs = 0;
+  }
 }

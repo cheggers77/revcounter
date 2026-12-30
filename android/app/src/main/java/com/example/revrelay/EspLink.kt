@@ -109,6 +109,10 @@ class EspLink(private val ctx: Context) {
         }
         rpmChar = ch
 
+        // Short connection interval (about 11-15 ms instead of 30-50 ms), so each RPM reading
+        // reaches the gauge sooner and more evenly. Costs a little phone battery.
+        g.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH)
+
         // Ask for a bigger MTU so nav messages carry the full road name. If it fails we
         // keep the default 23 (20-byte writes) and nav road names are cut short.
         mtu = 23
@@ -254,6 +258,15 @@ class EspLink(private val ctx: Context) {
     }
 
     private fun write(g: BluetoothGatt, ch: BluetoothGattCharacteristic, bytes: ByteArray): Boolean {
+        // Android refuses a write while the previous one is still going out. Since writes now
+        // follow each other more closely, wait a moment and try once more before giving up,
+        // because a failed write makes the app drop and rebuild the connection.
+        if (writeOnce(g, ch, bytes)) return true
+        try { Thread.sleep(15) } catch (_: InterruptedException) {}
+        return writeOnce(g, ch, bytes)
+    }
+
+    private fun writeOnce(g: BluetoothGatt, ch: BluetoothGattCharacteristic, bytes: ByteArray): Boolean {
         val type = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
         return if (Build.VERSION.SDK_INT >= 33) {
             g.writeCharacteristic(ch, bytes, type) == BluetoothStatusCodes.SUCCESS

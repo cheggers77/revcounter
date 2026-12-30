@@ -6,7 +6,15 @@
 #define REDLINE_RPM  6000   // arc turns red, ring flashes red (rev limiter is 7000)
 
 #define BRIGHTNESS   255    // 0..255, AMOLED brightness
-#define FRAME_MS     33     // ~30 fps
+#define FRAME_MS     20     // aim for ~50 fps (the serial monitor prints what the board really manages)
+
+// ---- Needle smoothing (see predictRpm in main.cpp) ----
+#define RPM_FILTER_MS       55   // how closely the needle follows: smaller = snappier but rougher
+#define RPM_LEAD_MS         70   // look-ahead added to the newest reading, to cover its age
+#define RPM_EXTRAP_MAX_MS  200   // never look further ahead than this
+#define RPM_LEAD_MAX_RPM   100   // ...or more than this many rpm past the newest reading (stops overshoot)
+#define RPM_SLOPE_DEADBAND  12   // rpm; a change smaller than this between readings counts as steady
+#define SPEED_FILTER_MS    100   // the same, for the speed
 #define DATA_TIMEOUT_MS 1500  // no RPM update for this long => "NO DATA"
 #define ALERT_SHOW_MS   5000  // how long a WhatsApp sender pop-up stays on screen
 #define ALERT_CALL_MS  20000  // max time a caller pop-up stays (cleared early when answered/ended)
