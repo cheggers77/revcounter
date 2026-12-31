@@ -32,8 +32,126 @@ Arduino_DataBus *bus = new Arduino_ESP32QSPI(
     LCD_CS, LCD_SCLK, LCD_SDIO0, LCD_SDIO1, LCD_SDIO2, LCD_SDIO3);
 Arduino_CO5300 *panel = new Arduino_CO5300(
     bus, LCD_RESET, 0 /* rotation */, LCD_WIDTH, LCD_HEIGHT, 6, 0, 0, 0);
-// Full-frame buffer in PSRAM; drawn off-screen then pushed in one go (no flicker).
-Arduino_Canvas *cv = new Arduino_Canvas(LCD_WIDTH, LCD_HEIGHT, panel);
+// Full-frame buffer in PSRAM; drawn off-screen then pushed to the panel (no flicker).
+//
+// Sending a whole 466 x 466 frame takes about 87 ms on this board, so this canvas also records
+// which 16 x 16 pixel tiles every drawing call touches. The retro screen uses that to send
+// only the tiles that changed. Every drawing call ends in one of the overrides below, so
+// nothing drawn can be missed. Rotation 0 only.
+class TrackedCanvas : public Arduino_Canvas {
+ public:
+  static constexpr int T = 16;
+  static constexpr int TX = (LCD_WIDTH + T - 1) / T;
+  static constexpr int TY = (LCD_HEIGHT + T - 1) / T;
+  using Tiles = uint8_t[TY][TX];
+
+  Tiles dirty = {};  // tiles drawn on since clearDirty()
+
+  TrackedCanvas(int16_t w, int16_t h, Arduino_G *output) : Arduino_Canvas(w, h, output) {}
+  using Arduino_Canvas::draw16bitRGBBitmap;
+
+  void clearDirty() { memset(dirty, 0, sizeof(dirty)); }
+
+  void mark(int x, int y, int w, int h) {
+    if (w < 0) { x += w + 1; w = -w; }
+    if (h < 0) { y += h + 1; h = -h; }
+    int x1 = x + w - 1, y1 = y + h - 1;
+    if (x < 0) x = 0;
+    if (y < 0) y = 0;
+    if (x1 > LCD_WIDTH - 1) x1 = LCD_WIDTH - 1;
+    if (y1 > LCD_HEIGHT - 1) y1 = LCD_HEIGHT - 1;
+    if (x > x1 || y > y1) return;
+    for (int ty = y / T; ty <= y1 / T; ty++)
+      for (int tx = x / T; tx <= x1 / T; tx++) dirty[ty][tx] = 1;
+  }
+
+  void writePixelPreclipped(int16_t x, int16_t y, uint16_t c) override {
+    Arduino_Canvas::writePixelPreclipped(x, y, c);
+    mark(x, y, 1, 1);
+  }
+  void writeFastVLine(int16_t x, int16_t y, int16_t h, uint16_t c) override {
+    Arduino_Canvas::writeFastVLine(x, y, h, c);
+    mark(x, y, 1, h);
+  }
+  void writeFastHLine(int16_t x, int16_t y, int16_t w, uint16_t c) override {
+    Arduino_Canvas::writeFastHLine(x, y, w, c);
+    mark(x, y, w, 1);
+  }
+  void writeFillRectPreclipped(int16_t x, int16_t y, int16_t w, int16_t h, uint16_t c) override {
+    Arduino_Canvas::writeFillRectPreclipped(x, y, w, h, c);
+    mark(x, y, w, h);
+  }
+  void draw16bitRGBBitmap(int16_t x, int16_t y, uint16_t *bitmap, int16_t w, int16_t h) override {
+    Arduino_Canvas::draw16bitRGBBitmap(x, y, bitmap, w, h);
+    mark(x, y, w, h);
+  }
+  void draw16bitRGBBitmapWithTranColor(int16_t x, int16_t y, uint16_t *bitmap, uint16_t tran,
+                                       int16_t w, int16_t h) override {
+    Arduino_Canvas::draw16bitRGBBitmapWithTranColor(x, y, bitmap, tran, w, h);
+    mark(x, y, w, h);
+  }
+  void draw16bitBeRGBBitmap(int16_t x, int16_t y, uint16_t *bitmap, int16_t w, int16_t h) override {
+    Arduino_Canvas::draw16bitBeRGBBitmap(x, y, bitmap, w, h);
+    mark(x, y, w, h);
+  }
+  void drawIndexedBitmap(int16_t x, int16_t y, uint8_t *bitmap, uint16_t *idx, int16_t w,
+                         int16_t h, int16_t x_skip = 0) override {
+    Arduino_Canvas::drawIndexedBitmap(x, y, bitmap, idx, w, h, x_skip);
+    mark(x, y, w, h);
+  }
+  void drawIndexedBitmap(int16_t x, int16_t y, uint8_t *bitmap, uint16_t *idx, uint8_t chroma,
+                         int16_t w, int16_t h, int16_t x_skip = 0) override {
+    Arduino_Canvas::drawIndexedBitmap(x, y, bitmap, idx, chroma, w, h, x_skip);
+    mark(x, y, w, h);
+  }
+
+  // Copies the tiles in `set` from `src` (a frame-sized buffer) into this canvas.
+  void restoreTiles(const uint16_t *src, const Tiles &set) {
+    for (int ty = 0; ty < TY; ty++) {
+      for (int tx = 0; tx < TX;) {
+        if (!set[ty][tx]) { tx++; continue; }
+        int run = tx;
+        while (run < TX && set[ty][run]) run++;
+        const int x0 = tx * T, x1 = min(run * T, (int)LCD_WIDTH);
+        const int y0 = ty * T, y1 = min(y0 + T, (int)LCD_HEIGHT);
+        for (int y = y0; y < y1; y++)
+          memcpy(_framebuffer + (size_t)y * LCD_WIDTH + x0, src + (size_t)y * LCD_WIDTH + x0,
+                 (size_t)(x1 - x0) * sizeof(uint16_t));
+        tx = run;
+      }
+    }
+  }
+
+  // Sends only the tiles in `set` to the panel: for each row of tiles, one rectangle from the
+  // first to the last marked tile. Returns false if it could not (then flush everything).
+  bool flushTiles(const Tiles &set) {
+    if (_framebuffer == nullptr || _output == nullptr) return false;
+    if (band_ == nullptr) band_ = (uint16_t *)malloc((size_t)T * LCD_WIDTH * sizeof(uint16_t));
+    if (band_ == nullptr) return false;
+    for (int ty = 0; ty < TY; ty++) {
+      int first = -1, last = -1;
+      for (int tx = 0; tx < TX; tx++) {
+        if (set[ty][tx]) {
+          if (first < 0) first = tx;
+          last = tx;
+        }
+      }
+      if (first < 0) continue;
+      const int x0 = first * T, x1 = min((last + 1) * T, (int)LCD_WIDTH);
+      const int y0 = ty * T, h = min(T, (int)LCD_HEIGHT - y0), w = x1 - x0;
+      for (int r = 0; r < h; r++)
+        memcpy(band_ + (size_t)r * w, _framebuffer + (size_t)(y0 + r) * LCD_WIDTH + x0,
+               (size_t)w * sizeof(uint16_t));
+      _output->draw16bitRGBBitmap(x0, y0, band_, w, h);
+    }
+    return true;
+  }
+
+ private:
+  uint16_t *band_ = nullptr;
+};
+
+TrackedCanvas *cv = new TrackedCanvas(LCD_WIDTH, LCD_HEIGHT, panel);
 
 constexpr int CX = LCD_WIDTH / 2;
 constexpr int CY = LCD_HEIGHT / 2;
@@ -992,9 +1110,18 @@ void retroStaticFace() {
 uint16_t *g_retroBase = nullptr;
 bool g_retroBaseValid = false;
 
+// Partial updates. After a retro frame the frame buffer equals the cached face everywhere
+// except the tiles drawn on that frame (g_prevDirty). So the next retro frame only has to put
+// those tiles back, and only the tiles it puts back or draws on need sending to the panel.
+TrackedCanvas::Tiles g_prevDirty = {};
+TrackedCanvas::Tiles g_restored = {};
+bool g_prevWasRetro = false;  // the last frame was a retro frame, sent completely
+bool g_sendAll = true;        // this frame must be sent in full
+
 void retroBackground() {
   const size_t bytes = (size_t)LCD_WIDTH * LCD_HEIGHT * sizeof(uint16_t);
   uint16_t *fb = cv->getFramebuffer();
+  g_sendAll = true;
   if (g_retroBase == nullptr && fb != nullptr) g_retroBase = (uint16_t *)ps_malloc(bytes);
   if (g_retroBase == nullptr || fb == nullptr) {  // no spare buffer: draw it the slow way
     retroStaticFace();
@@ -1006,7 +1133,13 @@ void retroBackground() {
     g_retroBaseValid = true;
     return;
   }
-  memcpy(fb, g_retroBase, bytes);
+  if (g_prevWasRetro) {
+    cv->restoreTiles(g_retroBase, g_prevDirty);
+    memcpy(g_restored, g_prevDirty, sizeof(g_restored));
+    g_sendAll = false;
+  } else {
+    memcpy(fb, g_retroBase, bytes);
+  }
 }
 
 void drawRetro(const GaugeFrame &f, float rpm, bool live, bool ringOn, uint16_t ringCol) {
@@ -1060,6 +1193,7 @@ void gaugeDraw(const GaugeFrame &f) {
   if (rpm < 0) rpm = 0;
   if (rpm > MAX_RPM) rpm = MAX_RPM;
 
+  cv->clearDirty();
   if (f.screen != GaugeScreen::Retro) cv->fillScreen(C_BLACK);  // retro starts from its cached face
   // Edge rings are drawn first (as a filled disc then a black inner disc), so all
   // other content goes on top. On the retro screen the chrome bezel lights up instead.
@@ -1154,7 +1288,20 @@ void gaugeDraw(const GaugeFrame &f) {
   if (f.brightLevel > 0) drawBrightnessPopup(f.brightLevel, f.brightLevels);
 
   const uint32_t flushStart = millis();
-  cv->flush();
+  const bool retro = f.screen == GaugeScreen::Retro;
+  bool sent = false;
+  if (retro && !g_sendAll) {
+    // Send what was put back and what was drawn on.
+    TrackedCanvas::Tiles send;
+    for (int ty = 0; ty < TrackedCanvas::TY; ty++)
+      for (int tx = 0; tx < TrackedCanvas::TX; tx++)
+        send[ty][tx] = cv->dirty[ty][tx] | g_restored[ty][tx];
+    sent = cv->flushTiles(send);
+  }
+  if (!sent) cv->flush();
+  // Remember what differs from the cached face, for the next retro frame.
+  g_prevWasRetro = retro && g_retroBaseValid && (sent || g_sendAll);
+  if (retro) memcpy(g_prevDirty, cv->dirty, sizeof(g_prevDirty));
   g_flushMs = millis() - flushStart;
   if (lightMode && f.screen == GaugeScreen::Retro) setTheme(true);
 }
