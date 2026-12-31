@@ -372,9 +372,9 @@ void loop() {
   statDrawMs += millis() - drawStart;
   if (statSince == 0) statSince = now;
   if (now - statSince >= 5000) {
-    Serial.printf("Display: %u fps, draw %u ms per frame\n",
+    Serial.printf("Display: %u fps, draw %u ms per frame (last send to panel %u ms)\n",
                   (unsigned)(statFrames * 1000UL / (now - statSince)),
-                  (unsigned)(statDrawMs / statFrames));
+                  (unsigned)(statDrawMs / statFrames), (unsigned)gaugeLastFlushMs());
     statSince = now;
     statFrames = 0;
     statDrawMs = 0;

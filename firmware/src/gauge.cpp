@@ -886,6 +886,7 @@ void drawWarmedUpPopup() {
 // ---- retro analogue rev counter --------------------------------------------------------
 
 constexpr int R_FACE = 220;  // inside the bezel
+uint32_t g_flushMs = 0;      // how long the last flush took (see gaugeLastFlushMs)
 
 // Chrome bezel: concentric bands light-dark-light for a polished rim. When the shift
 // light or an alert is on, the whole rim glows in that colour instead.
@@ -978,14 +979,43 @@ void retroNeedle(float rpm) {
   cv->fillCircle(CX, CY, 6, C_CHROME_LO);
 }
 
-void drawRetro(const GaugeFrame &f, float rpm, bool live, bool ringOn, uint16_t ringCol) {
-  retroBezel(ringOn, ringCol);
+// The parts of the retro face that never change: bezel, red zone, ticks, numerals and labels.
+void retroStaticFace() {
+  cv->fillScreen(C_BLACK);
+  retroBezel(false, 0);
   retroDial();
+  centerTextF(&FreeSerifItalic9pt7b, "MPH", CX, CY + 128, C_CREAM_DIM);
+}
+
+// The static face is drawn once into a spare PSRAM buffer, then copied over the frame buffer
+// each frame. That replaces clearing the screen and redrawing hundreds of shapes and glyphs.
+uint16_t *g_retroBase = nullptr;
+bool g_retroBaseValid = false;
+
+void retroBackground() {
+  const size_t bytes = (size_t)LCD_WIDTH * LCD_HEIGHT * sizeof(uint16_t);
+  uint16_t *fb = cv->getFramebuffer();
+  if (g_retroBase == nullptr && fb != nullptr) g_retroBase = (uint16_t *)ps_malloc(bytes);
+  if (g_retroBase == nullptr || fb == nullptr) {  // no spare buffer: draw it the slow way
+    retroStaticFace();
+    return;
+  }
+  if (!g_retroBaseValid) {
+    retroStaticFace();  // the frame buffer now holds the face
+    memcpy(g_retroBase, fb, bytes);
+    g_retroBaseValid = true;
+    return;
+  }
+  memcpy(fb, g_retroBase, bytes);
+}
+
+void drawRetro(const GaugeFrame &f, float rpm, bool live, bool ringOn, uint16_t ringCol) {
+  retroBackground();
+  if (ringOn) retroBezel(true, ringCol);  // shift light or alert: the whole rim glows
 
   // Everything below the hub sits in the open gap at the bottom of the dial, where the
   // needle never goes (0 rpm is at 135 degrees, 8000 at 45).
   retroOdometer(f.speedMph, live, CX, CY + 88);
-  centerTextF(&FreeSerifItalic9pt7b, "MPH", CX, CY + 128, C_CREAM_DIM);
 
   if (live && f.gear > 0) {
     cv->fillCircle(CX, CY + 163, 21, C_ODO_BG);
@@ -1030,7 +1060,7 @@ void gaugeDraw(const GaugeFrame &f) {
   if (rpm < 0) rpm = 0;
   if (rpm > MAX_RPM) rpm = MAX_RPM;
 
-  cv->fillScreen(C_BLACK);
+  if (f.screen != GaugeScreen::Retro) cv->fillScreen(C_BLACK);  // retro starts from its cached face
   // Edge rings are drawn first (as a filled disc then a black inner disc), so all
   // other content goes on top. On the retro screen the chrome bezel lights up instead.
   uint16_t ringCol = 0;
@@ -1123,6 +1153,10 @@ void gaugeDraw(const GaugeFrame &f) {
   // The brightness bar goes on top of everything while it is showing.
   if (f.brightLevel > 0) drawBrightnessPopup(f.brightLevel, f.brightLevels);
 
+  const uint32_t flushStart = millis();
   cv->flush();
+  g_flushMs = millis() - flushStart;
   if (lightMode && f.screen == GaugeScreen::Retro) setTheme(true);
 }
+
+uint32_t gaugeLastFlushMs() { return g_flushMs; }

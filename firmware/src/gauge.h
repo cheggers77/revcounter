@@ -59,3 +59,4 @@ bool gaugeBegin();
 void gaugeDraw(const GaugeFrame &f);
 void gaugeSetBrightness(uint8_t value);  // 0..255, AMOLED brightness
 void gaugeSetLightMode(bool light);      // false = dark theme (default), true = light theme
+uint32_t gaugeLastFlushMs();             // time the last frame spent being sent to the panel

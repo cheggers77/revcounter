@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **Retro dial drawing** (needs a reflashed gauge): the fixed parts of the face (bezel, red
+  zone, ticks, numerals, labels) are drawn once into a spare PSRAM buffer and copied over the
+  screen each frame, instead of being redrawn every frame. Measured before this change: 7 fps,
+  136 ms per frame on the retro screen. The serial frame-rate line now also shows how long
+  sending the frame to the panel took.
+
 ## 1.3.0
 
 - **Smoother, quicker needle** (needs the new app and a reflashed gauge):
