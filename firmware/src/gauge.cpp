@@ -908,6 +908,15 @@ void layoutMusic(const MusicInfo &m, MusicLayout &out) {
   }
 }
 
+// "m:ss", or "h:mm:ss" from an hour up.
+void fmtTrackTime(char *out, size_t n, uint32_t sec) {
+  if (sec >= 3600) {
+    snprintf(out, n, "%u:%02u:%02u", (unsigned)(sec / 3600), (unsigned)((sec / 60) % 60),
+             (unsigned)(sec % 60));
+  } else {
+    snprintf(out, n, "%u:%02u", (unsigned)(sec / 60), (unsigned)(sec % 60));
+  }
+}
 void drawMusicScreen(const GaugeFrame &f) {
   baselineTextF(&Montserrat_SemiBold_18, "NOW PLAYING", CX, CY - 165, C_TICK);
   const MusicInfo *m = f.music;
@@ -927,24 +936,42 @@ void drawMusicScreen(const GaugeFrame &f) {
     snprintf(seenArtist, sizeof(seenArtist), "%s", m->artist);
   }
 
-  // State icon in a ring: green play triangle, or amber pause bars.
-  const int iy = CY - 100, r = 36;
+  // Picture area at the top: the album art when the phone has sent it, otherwise a big
+  // play or pause icon in a ring. Both are centred in the same square.
+  const int tile = MUSIC_ART_MAX;
+  const int iy = CY - 150 + tile / 2;  // centre of the square
   const uint16_t iconCol = m->playing ? C_GOOD : C_SHIFT;
-  for (int k = 0; k < 3; k++) cv->drawCircle(CX, iy, r - k, iconCol);
-  if (m->playing) {
-    cv->fillTriangle(CX - 10, iy - 17, CX - 10, iy + 17, CX + 19, iy, iconCol);
+  const bool hasArt = f.musicArt != nullptr && f.musicArtW > 0 && f.musicArtH > 0;
+  if (hasArt) {
+    const int w = f.musicArtW, h = f.musicArtH;
+    cv->draw16bitRGBBitmap(CX - w / 2, iy - h / 2, (uint16_t *)f.musicArt, w, h);
+    cv->drawRoundRect(CX - w / 2 - 2, iy - h / 2 - 2, w + 4, h + 4, 6, C_DIM);
+    if (!m->playing) {  // paused: pause bars over the picture, on a dark disc
+      cv->fillCircle(CX, iy, 30, C_BLACK);
+      for (int k = 0; k < 3; k++) cv->drawCircle(CX, iy, 30 - k, iconCol);
+      cv->fillRect(CX - 13, iy - 15, 9, 30, iconCol);
+      cv->fillRect(CX + 4, iy - 15, 9, 30, iconCol);
+    }
   } else {
-    cv->fillRect(CX - 13, iy - 15, 9, 30, iconCol);
-    cv->fillRect(CX + 4, iy - 15, 9, 30, iconCol);
+    const int r = 36;
+    for (int k = 0; k < 3; k++) cv->drawCircle(CX, iy, r - k, iconCol);
+    if (m->playing) {
+      cv->fillTriangle(CX - 10, iy - 17, CX - 10, iy + 17, CX + 19, iy, iconCol);
+    } else {
+      cv->fillRect(CX - 13, iy - 15, 9, 30, iconCol);
+      cv->fillRect(CX + 4, iy - 15, 9, 30, iconCol);
+    }
   }
 
+  // Text, below the picture.
+  const int shift = 28;
   const uint16_t titleCol = m->playing ? C_NORMAL : C_IDLE;
   int artistY;
   if (layout.big) {
-    baselineTextF(&Montserrat_Bold_36, layout.lines[0], CX, CY - 2, titleCol);
-    artistY = CY + 42;
+    baselineTextF(&Montserrat_Bold_36, layout.lines[0], CX, CY - 2 + shift, titleCol);
+    artistY = CY + 42 + shift;
   } else {
-    const int firstLine = layout.n == 1 ? CY - 5 : CY - 22;  // one line sits a little lower
+    const int firstLine = (layout.n == 1 ? CY - 5 : CY - 22) + shift;  // one line sits a little lower
     for (int i = 0; i < layout.n; i++) {
       baselineTextF(&Montserrat_Bold_28, layout.lines[i], CX, firstLine + i * 36, titleCol);
     }
@@ -952,13 +979,24 @@ void drawMusicScreen(const GaugeFrame &f) {
   }
   if (layout.artist[0]) baselineTextF(&Montserrat_Medium_24, layout.artist, CX, artistY, C_TICK);
 
-  if (!m->playing) {
-    // "PAUSED" in an outlined pill.
-    cv->drawRoundRect(CX - 62, CY + 83, 124, 34, 17, C_SHIFT);
-    cv->drawRoundRect(CX - 61, CY + 84, 122, 32, 16, C_SHIFT);
-    baselineTextF(&Montserrat_SemiBold_18, "PAUSED", CX, CY + 107, C_SHIFT);
+  // Progress bar with the time played on the left and the track length on the right.
+  if (f.musicDurSec > 0) {
+    const int bx = CX - 150, bw = 300, by = CY + 104;
+    const uint32_t durMs = (uint32_t)f.musicDurSec * 1000UL;
+    const uint32_t posMs = f.musicPosMs > durMs ? durMs : f.musicPosMs;
+    const int fill = (int)((uint64_t)bw * posMs / durMs);
+    cv->fillRoundRect(bx, by, bw, 8, 4, C_DIM);
+    if (fill > 0) cv->fillRoundRect(bx, by, fill < 8 ? 8 : fill, 8, 4, iconCol);
+    char t[12];
+    fmtTrackTime(t, sizeof(t), posMs / 1000);
+    baselineTextF(&Montserrat_SemiBold_18, t, bx + fontTextWidth(&Montserrat_SemiBold_18, t) / 2,
+                  CY + 138, C_TICK);
+    fmtTrackTime(t, sizeof(t), f.musicDurSec);
+    baselineTextF(&Montserrat_SemiBold_18, t, bx + bw - fontTextWidth(&Montserrat_SemiBold_18, t) / 2,
+                  CY + 138, C_TICK);
   }
 }
+
 
 // Banner over the other screens when something is wrong. Overheat flashes.
 void drawEngineBanner(const GaugeFrame &f) {

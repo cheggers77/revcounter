@@ -10,6 +10,7 @@ import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
@@ -130,6 +131,7 @@ class AlertListener : NotificationListenerService() {
         controllers.forEach { try { it.unregisterCallback(controllerCallback) } catch (_: Exception) {} }
         controllers = emptyList()
         MusicBus.update(null)
+        MusicArt.clear()
     }
 
     private fun watchSessions(list: List<MediaController>) {
@@ -143,6 +145,7 @@ class AlertListener : NotificationListenerService() {
     private fun refreshMusic() {
         if (!AlertPrefs.musicEnabled(this)) {
             MusicBus.update(null)
+            MusicArt.clear()
             return
         }
         fun isPlaying(c: MediaController) = c.playbackState?.state.let {
@@ -153,6 +156,7 @@ class AlertListener : NotificationListenerService() {
         val md = pick?.metadata
         if (pick == null || md == null) {
             MusicBus.update(null)
+            MusicArt.clear()
             return
         }
         val rawTitle = md.getString(MediaMetadata.METADATA_KEY_TITLE)
@@ -162,12 +166,39 @@ class AlertListener : NotificationListenerService() {
             ?: md.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE)
         if (rawTitle.isNullOrBlank()) {
             MusicBus.update(null)
+            MusicArt.clear()
             return
         }
         // A title in a script the gauge's font cannot show comes out empty after cleaning.
         val title = MusicInfo.clean(rawTitle, MusicInfo.TITLE_LEN).ifEmpty { "Unsupported text" }
         val artist = MusicInfo.clean(rawArtist, MusicInfo.ARTIST_LEN)
-        MusicBus.update(MusicInfo(title, artist, isPlaying(pick)))
+        // Track length (ms, 0 or less = unknown) and the playback position now.
+        val durSec = (md.getLong(MediaMetadata.METADATA_KEY_DURATION) / 1000L)
+            .toInt().coerceIn(0, 0xFFFE)
+        val info = MusicInfo(title, artist, isPlaying(pick), durSec)
+        val st = pick.playbackState
+        val nowElapsed = SystemClock.elapsedRealtime()
+        if (st != null && st.position >= 0 && durSec > 0) {
+            val speed = if (st.playbackSpeed > 0f) st.playbackSpeed else 1f
+            val sinceUpdate = (nowElapsed - st.lastPositionUpdateTime).coerceAtLeast(0)
+            info.posMs = if (info.playing) st.position + (sinceUpdate * speed).toLong() else st.position
+            info.atMs = nowElapsed
+        }
+        MusicBus.update(info)
+
+        // Album art: a bitmap in the metadata if there is one, else a content / file address.
+        val artBitmap = md.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
+            ?: md.getBitmap(MediaMetadata.METADATA_KEY_ART)
+            ?: md.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
+        val artUri = md.getString(MediaMetadata.METADATA_KEY_ALBUM_ART_URI)
+            ?: md.getString(MediaMetadata.METADATA_KEY_ART_URI)
+            ?: md.getString(MediaMetadata.METADATA_KEY_DISPLAY_ICON_URI)
+        // The key says when the art is new. The bitmap object itself is not used, because an
+        // app's metadata is handed over as a fresh copy each time.
+        val album = md.getString(MediaMetadata.METADATA_KEY_ALBUM).orEmpty()
+        val artKey = "$title|$artist|$album|" +
+            (artBitmap?.let { "bmp${it.width}x${it.height}" } ?: artUri ?: "none")
+        MusicArt.submit(applicationContext, artKey, artBitmap, artUri)
     }
 
     // Last seen post time per message notification, to ignore re-posts of the same message.

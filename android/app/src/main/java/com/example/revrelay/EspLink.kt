@@ -47,6 +47,7 @@ class EspLink(private val ctx: Context) {
 
     private companion object {
         const val REQUEST_MTU = 185  // matches BLE_MTU in firmware/src/rpm_link.h
+        const val ART_MIN_MTU = 100  // below this, album art is not sent
     }
 
     private val callback = object : BluetoothGattCallback() {
@@ -255,6 +256,70 @@ class EspLink(private val ctx: Context) {
         val artist = music.artist.toByteArray(Charsets.US_ASCII)
             .take(minOf(room - title.size, MusicInfo.ARTIST_LEN).coerceAtLeast(0)).toByteArray()
         return write(g, ch, header + title + byteArrayOf(0) + artist)
+    }
+
+    /**
+     * Sends the track length and position (see firmware/src/rpm_link.h): 0xF9 0xFF marker,
+     * length in seconds (uint16), position in seconds (uint16), flags (bit0 playing, bit1 valid),
+     * one reserved byte. 8 bytes. Sent right after each music message. With no length or
+     * position known, the "valid" flag is off and the gauge shows no progress bar.
+     */
+    fun sendMusicTime(music: MusicInfo?, nowElapsed: Long): Boolean {
+        val g = gatt ?: return false
+        val ch = rpmChar ?: return false
+        if (!connected || music == null) return false
+        val posMs = music.positionAt(nowElapsed)
+        val valid = music.durationSec > 0 && posMs >= 0
+        val dur = if (valid) music.durationSec.coerceIn(0, 0xFFFE) else 0
+        val pos = if (valid) ((posMs + 500) / 1000).toInt().coerceIn(0, 0xFFFE) else 0
+        val flags = (if (music.playing) 1 else 0) or (if (valid) 2 else 0)
+        val bytes = byteArrayOf(
+            0xF9.toByte(), 0xFF.toByte(),
+            (dur and 0xFF).toByte(), ((dur shr 8) and 0xFF).toByte(),
+            (pos and 0xFF).toByte(), ((pos shr 8) and 0xFF).toByte(),
+            flags.toByte(), 0,
+        )
+        return write(g, ch, bytes)
+    }
+
+    // ---- Album art (see firmware/src/rpm_link.h): 0xF8 0xFF marker, then an operation ----
+
+    /** Most pixel bytes one art message can carry with the current MTU (even, at most 176). */
+    fun artChunkSize(): Int = ((mtu - 3 - 5).coerceAtMost(176)) and 1.inv()
+
+    /** Art only goes over a link with a raised MTU; with the default one it would take minutes. */
+    fun artPossible(): Boolean = mtu >= ART_MIN_MTU
+
+    fun sendArtClear(): Boolean = writeArt(byteArrayOf(0xF8.toByte(), 0xFF.toByte(), 3))
+
+    fun sendArtBegin(w: Int, h: Int, id: Int): Boolean = writeArt(
+        byteArrayOf(
+            0xF8.toByte(), 0xFF.toByte(), 0, w.toByte(), h.toByte(),
+            (id and 0xFF).toByte(), ((id shr 8) and 0xFF).toByte(),
+        )
+    )
+
+    /** Sends [n] bytes of [data] starting at [offset]; the gauge expects them in order. */
+    fun sendArtData(data: ByteArray, offset: Int, n: Int): Boolean {
+        val msg = ByteArray(5 + n)
+        msg[0] = 0xF8.toByte(); msg[1] = 0xFF.toByte(); msg[2] = 1
+        msg[3] = (offset and 0xFF).toByte(); msg[4] = ((offset shr 8) and 0xFF).toByte()
+        System.arraycopy(data, offset, msg, 5, n)
+        return writeArt(msg)
+    }
+
+    fun sendArtEnd(id: Int): Boolean = writeArt(
+        byteArrayOf(
+            0xF8.toByte(), 0xFF.toByte(), 2,
+            (id and 0xFF).toByte(), ((id shr 8) and 0xFF).toByte(),
+        )
+    )
+
+    private fun writeArt(bytes: ByteArray): Boolean {
+        val g = gatt ?: return false
+        val ch = rpmChar ?: return false
+        if (!connected) return false
+        return write(g, ch, bytes)
     }
 
     private fun write(g: BluetoothGatt, ch: BluetoothGattCharacteristic, bytes: ByteArray): Boolean {

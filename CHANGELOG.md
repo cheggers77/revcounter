@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.4.0
+
+- **Music screen: track progress and album art** (needs the new app and a reflashed gauge;
+  not tested on the gauge or the phone yet):
+  - A progress bar with the time played and the track length, when the music app reports
+    them. The gauge counts on by itself while playing, and the phone re-sends the position
+    every 5 s and after a seek.
+  - The album art, 128 x 128 pixels, in place of the play/pause icon. The phone crops it to a
+    square and sends it over Bluetooth in pieces at low priority, so it appears a few seconds
+    after the track changes. While paused, pause bars are drawn over it. With no art, the big
+    icon stays.
+  - The "PAUSED" label is gone: the paused icon and the dimmed title show it.
+  - Two new messages, `0xFFF9` (time) and `0xFFF8` (art), described in `rpm_link.h`. The
+    existing music message is unchanged.
+  - Art is only sent over a link with the raised MTU, and only for apps that put a picture
+    (or a content / file address for one) in their media information.
+
 ## 1.3.1
 
 - **More RPM readings per second** (needs the new app): the app asks the adapter for RPM with

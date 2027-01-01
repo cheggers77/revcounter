@@ -343,20 +343,41 @@ void loop() {
   static MusicInfo music;
   static uint32_t musicRxMs = 0;
   if (RpmLink::takeMusic(music)) musicRxMs = now;
+  // Track length and position arrive in their own message. The phone gives the position at
+  // the moment it sent it; the gauge counts on from there while playing.
+  static MusicTime musicTime;
+  static uint32_t musicTimeRxMs = 0;
+  if (RpmLink::takeMusicTime(musicTime)) musicTimeRxMs = now;
   MusicInfo demoMusic;
   const MusicInfo *musicPtr = nullptr;
+  uint16_t musicDurSec = 0;
+  uint32_t musicPosMs = 0;
   if (state == GaugeState::Demo) {
     snprintf(demoMusic.title, sizeof(demoMusic.title), "Demo track with a long title");
     snprintf(demoMusic.artist, sizeof(demoMusic.artist), "Demo Artist");
     demoMusic.valid = true;
     demoMusic.playing = ((now / 4000) % 4) != 3;  // pauses now and then
     musicPtr = &demoMusic;
+    musicDurSec = 215;
+    musicPosMs = now % (215UL * 1000UL);
   } else if (music.valid && musicRxMs != 0 && now - musicRxMs < MUSIC_TIMEOUT_MS) {
     musicPtr = &music;
+    if (musicTime.valid && musicTimeRxMs != 0) {
+      uint32_t pos = (uint32_t)musicTime.posSec * 1000UL;
+      if (musicTime.playing) pos += now - musicTimeRxMs;
+      const uint32_t end = (uint32_t)musicTime.durationSec * 1000UL;
+      musicDurSec = musicTime.durationSec;
+      musicPosMs = pos > end ? end : pos;
+    }
   }
 
   GaugeFrame f;
   f.music = musicPtr;
+  f.musicDurSec = musicDurSec;
+  f.musicPosMs = musicPosMs;
+  if (musicPtr != nullptr && state != GaugeState::Demo) {
+    f.musicArt = RpmLink::musicArt(f.musicArtW, f.musicArtH);
+  }
   f.battery = (state == GaugeState::Demo) ? &demoBattery : &Battery::info();
   if ((int32_t)(brightPopupUntil - now) > 0) {
     f.brightLevel = brightIdx + 1;

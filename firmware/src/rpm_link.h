@@ -41,6 +41,20 @@
 //   a 0 byte, and the artist (ASCII, up to 30). Needs the raised MTU; with the default MTU
 //   the text is cut to fit. Flags 0 with no text means nothing is playing.
 //
+// Music time message (bytes 0-1 = 0xF9 0xFF, i.e. 0xFFF9), 8 bytes:
+//   2-3 track length in seconds (uint16, 0 = unknown), 4-5 position in seconds (uint16),
+//   6 flags (bit0 playing, bit1 length and position valid), 7 reserved.
+//   Sent right after each music message.
+//
+// Album art messages (bytes 0-1 = 0xF8 0xFF, i.e. 0xFFF8), byte 2 = operation:
+//   0 begin: 3 width, 4 height (each up to MUSIC_ART_MAX), 5-6 image id (uint16).
+//     Hides the current art and starts a new image.
+//   1 data: 3-4 byte offset (uint16), 5.. pixel bytes, RGB565 little-endian, row by row.
+//     Offsets must follow on from each other; anything else drops the image.
+//   2 end: 3-4 image id. The image is shown only if every byte arrived.
+//   3 clear: hides the art.
+//   Needs the raised MTU (about 176 pixel bytes per message).
+//
 // Engine message (bytes 0-1 = 0xFB 0xFF, i.e. 0xFFFB), 6 bytes:
 //   2 flags (bit0 coolant valid, bit1 voltage valid), 3 coolant in degrees C + 40,
 //   4-5 battery voltage in tenths of a volt (uint16).
@@ -80,4 +94,11 @@ bool takeEngine(EngineInfo &out);
 
 // Returns true once per newly received music message.
 bool takeMusic(MusicInfo &out);
+
+// Returns true once per newly received music time message.
+bool takeMusicTime(MusicTime &out);
+
+// The album art received in full, as w x h RGB565 pixels (host byte order), or nullptr if
+// there is none. The buffer stays valid until the phone starts the next image.
+const uint16_t *musicArt(uint8_t &w, uint8_t &h);
 }  // namespace RpmLink

@@ -13,6 +13,7 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import android.Manifest
 import android.content.pm.PackageManager
 import android.location.LocationListener
@@ -601,6 +602,14 @@ class RelayService : Service() {
         var lastNavSend = 0L
         var sentMusicVersion = -1
         var lastMusicSend = 0L
+        var musicTimeDue = false  // send the track length and position after the music message
+        // Album art goes out in pieces, at the lowest priority: 0 idle, 1 clear, 2 begin, 3 data, 4 end.
+        var sentArtVersion = -1
+        var artBytes: ByteArray? = null
+        var artPhase = 0
+        var artOffset = 0
+        var artId = 0
+        var artFails = 0
         var sentWeatherVersion = -1
         var lastWeatherSend = 0L
         var lastTripSend = 0L
@@ -618,6 +627,9 @@ class RelayService : Service() {
                 sentNavVersion = -1   // and re-send the current route
                 sentWeatherVersion = -1  // and the weather
                 sentMusicVersion = -1    // and what is playing
+                sentArtVersion = -1      // and its album art
+                artPhase = 0
+                artFails = 0
             }
             val now = System.currentTimeMillis()
             val fresh = now - latestAt < STALE_MS
@@ -646,6 +658,16 @@ class RelayService : Service() {
             val (musicVersion, music) = MusicBus.snapshot()
             val musicDue = musicVersion != sentMusicVersion ||
                 (music != null && now - lastMusicSend >= MUSIC_KEEPALIVE_MS)
+            // Album art: a new picture (or none) restarts the transfer.
+            val (artVersion, art) = MusicBus.artSnapshot()
+            if (artVersion != sentArtVersion) {
+                sentArtVersion = artVersion
+                artBytes = art
+                artOffset = 0
+                artId = (artId + 1) and 0xFFFF
+                artPhase = if (art == null) 1 else 2
+                artFails = 0
+            }
             val ok = when {
                 alert != null -> {
                     RelayState.lastAlert = when (alert.type) {
@@ -677,7 +699,12 @@ class RelayService : Service() {
                 musicDue -> {
                     sentMusicVersion = musicVersion
                     lastMusicSend = now
+                    musicTimeDue = music != null
                     link.sendMusic(music)
+                }
+                musicTimeDue -> {
+                    musicTimeDue = false
+                    link.sendMusicTime(music, SystemClock.elapsedRealtime())
                 }
                 weatherDue -> {
                     sentWeatherVersion = weatherVersion
@@ -694,13 +721,35 @@ class RelayService : Service() {
                     lastTimeOnly = now
                     link.send(-1, -1)
                 }
+                artPhase != 0 -> {
+                    val a = artBytes
+                    val sent = when {
+                        artPhase == 1 -> link.sendArtClear().also { if (it) artPhase = 0 }
+                        a == null || !link.artPossible() -> { artPhase = 0; true }
+                        artPhase == 2 -> link.sendArtBegin(MusicArt.SIZE, MusicArt.SIZE, artId)
+                            .also { if (it) artPhase = 3 }
+                        artPhase == 3 -> {
+                            val n = minOf(link.artChunkSize(), a.size - artOffset)
+                            link.sendArtData(a, artOffset, n).also {
+                                if (it) {
+                                    artOffset += n
+                                    if (artOffset >= a.size) artPhase = 4
+                                }
+                            }
+                        }
+                        else -> link.sendArtEnd(artId).also { if (it) artPhase = 0 }
+                    }
+                    // A refused write (Android is busy) is tried again on the next pass. Only a
+                    // long run of them counts as a lost connection.
+                    if (sent) { artFails = 0; true } else ++artFails < 30
+                }
                 else -> true
             }
             if (!ok) {
                 link.close()
                 RelayState.esp = "Gauge connection lost"
             }
-            sleepQuiet(20)
+            sleepQuiet(if (artPhase != 0) 8L else 20L)
         }
         link.close()
     }
