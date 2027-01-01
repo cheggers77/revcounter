@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.5.0
 
 - **Track control from the gauge** (needs the new app and a reflashed gauge; not tested on the
   gauge or the phone yet): on the music screen, swipe left for the previous track and swipe
