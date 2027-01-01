@@ -27,6 +27,7 @@ import kotlin.math.sin
 object RelayState {
     @Volatile var obd = "Idle"
     @Volatile var esp = "Idle"
+    @Volatile var commands = "-"   // swipe control from the gauge: set up, and what the last swipe did
     @Volatile var rpm = -1
     @Volatile var speedKmh = -1      // the speed actually sent to the gauge
     @Volatile var speedSource = "-"  // "bike (OBD)", "GPS" or "-"

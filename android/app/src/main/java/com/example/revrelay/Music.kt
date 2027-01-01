@@ -53,7 +53,12 @@ object MusicCommands {
     @Volatile var handler: ((Int) -> Unit)? = null
 
     fun post(cmd: Int) {
-        handler?.invoke(cmd)
+        val h = handler
+        if (h == null) {
+            RelayState.commands = "swipe received, but notification access is not running"
+        } else {
+            h(cmd)
+        }
     }
 }
 

@@ -49,6 +49,7 @@ class MainActivity : Activity() {
                 append(if (RelayState.running) "Relay: RUNNING\n" else "Relay: stopped\n")
                 append("Bike adapter: ${RelayState.obd}\n")
                 append("Gauge: ${RelayState.esp}\n")
+                append("Swipe control: ${RelayState.commands}\n")
                 append("RPM: ${if (RelayState.rpm >= 0) RelayState.rpm.toString() else "-"}\n")
                 val mph = if (RelayState.speedKmh >= 0) (RelayState.speedKmh * 0.621371).toInt().toString() else "-"
                 append("Speed: $mph mph (from ${RelayState.speedSource})\n")

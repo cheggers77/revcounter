@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.5.1
+
+- **Track skip fix attempt** (app only, no reflash needed): the gauge showed "NEXT" but the
+  song did not change. On each swipe the app now asks Android for the current music players
+  instead of using the list from the last track change.
+- **New status line "Swipe control"** in the app: whether the phone subscribed to the
+  gauge's command channel, and what the last swipe did (which app it went to, or why it was
+  not sent). Not tested on the phone yet.
+
 ## 1.5.0
 
 - **Track control from the gauge** (needs the new app and a reflashed gauge; not tested on the

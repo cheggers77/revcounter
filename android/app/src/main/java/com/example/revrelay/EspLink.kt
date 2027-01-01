@@ -46,6 +46,7 @@ class EspLink(private val ctx: Context) {
         private set
     private var mtuLatch = CountDownLatch(1)
     private var descLatch = CountDownLatch(1)
+    @Volatile private var descStatus = -1
 
     private companion object {
         const val REQUEST_MTU = 185  // matches BLE_MTU in firmware/src/rpm_link.h
@@ -83,6 +84,7 @@ class EspLink(private val ctx: Context) {
         }
 
         override fun onDescriptorWrite(g: BluetoothGatt, d: BluetoothGattDescriptor, status: Int) {
+            descStatus = status
             descLatch.countDown()
         }
 
@@ -138,7 +140,13 @@ class EspLink(private val ctx: Context) {
         // Listen for commands from the gauge. A gauge with older firmware has no such
         // characteristic; then swipes simply do nothing. The descriptor write is a GATT
         // operation of its own, so wait for it before the MTU request.
-        g.getService(Uuids.RPM_SERVICE)?.getCharacteristic(Uuids.CMD_CHAR)?.let { cmdCh ->
+        val cmdChar = g.getService(Uuids.RPM_SERVICE)?.getCharacteristic(Uuids.CMD_CHAR)
+        RelayState.commands = if (cmdChar == null) {
+            "not available (gauge firmware too old, or toggle the phone's Bluetooth once)"
+        } else {
+            "subscribing..."
+        }
+        cmdChar?.let { cmdCh ->
             g.setCharacteristicNotification(cmdCh, true)
             val cccd = cmdCh.getDescriptor(Uuids.CCCD)
             if (cccd != null) {
@@ -153,7 +161,15 @@ class EspLink(private val ctx: Context) {
                         g.writeDescriptor(cccd)
                     }
                 }
-                if (started) descLatch.await(2, TimeUnit.SECONDS)
+                val done = started && descLatch.await(2, TimeUnit.SECONDS)
+                RelayState.commands = when {
+                    !started -> "could not subscribe (Android refused)"
+                    !done -> "subscribe timed out"
+                    descStatus != BluetoothGatt.GATT_SUCCESS -> "subscribe failed (status $descStatus)"
+                    else -> "ready (no swipe yet)"
+                }
+            } else {
+                RelayState.commands = "no subscribe descriptor on the gauge"
             }
         }
 

@@ -149,20 +149,44 @@ class AlertListener : NotificationListenerService() {
      * to call from there.
      */
     private fun handleMusicCommand(cmd: Int) {
-        if (!AlertPrefs.musicEnabled(this)) return
-        val list = controllers
+        val what = if (cmd == MusicCommands.PREV_TRACK) "previous" else "next"
+        val at = java.time.LocalTime.now().withNano(0)
+        if (!AlertPrefs.musicEnabled(this)) {
+            RelayState.commands = "$at swipe $what ignored: music is switched off in the app"
+            return
+        }
+        // Ask Android for the sessions now rather than trusting the list from the last
+        // change: the player may have started since then.
+        val list = try {
+            sessionManager?.getActiveSessions(ComponentName(this, AlertListener::class.java))
+        } catch (_: SecurityException) {
+            null
+        } ?: controllers
         val pick = list.firstOrNull { c ->
             c.playbackState?.state.let { it == PlaybackState.STATE_PLAYING || it == PlaybackState.STATE_BUFFERING }
-        } ?: list.firstOrNull { it.metadata != null } ?: return
+        } ?: list.firstOrNull { it.metadata != null }
+        if (pick == null) {
+            RelayState.commands = "$at swipe $what: no music player found (${list.size} sessions)"
+            return
+        }
+        // Say whether the player accepts skips at all (some apps turn them off, e.g. for ads
+        // or on a free plan).
+        val actions = pick.playbackState?.actions ?: 0L
+        val wanted = if (cmd == MusicCommands.PREV_TRACK) PlaybackState.ACTION_SKIP_TO_PREVIOUS
+                     else PlaybackState.ACTION_SKIP_TO_NEXT
+        val allowed = if ((actions and wanted) != 0L) "" else " (the player does not list skip as allowed)"
         try {
             when (cmd) {
                 MusicCommands.PREV_TRACK -> pick.transportControls.skipToPrevious()
                 MusicCommands.NEXT_TRACK -> pick.transportControls.skipToNext()
             }
-        } catch (_: Exception) {
+            RelayState.commands = "$at swipe $what sent to ${pick.packageName}$allowed"
+        } catch (e: Exception) {
             // The player went away between the swipe and now; nothing to skip.
+            RelayState.commands = "$at swipe $what failed: ${e.javaClass.simpleName}"
         }
     }
+
     /** Picks the player that is playing (else the first one with a track) and publishes it. */
     private fun refreshMusic() {
         if (!AlertPrefs.musicEnabled(this)) {
