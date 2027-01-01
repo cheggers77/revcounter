@@ -11,6 +11,7 @@ import android.media.session.PlaybackState
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
+import android.view.KeyEvent
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
@@ -176,11 +177,24 @@ class AlertListener : NotificationListenerService() {
                      else PlaybackState.ACTION_SKIP_TO_NEXT
         val allowed = if ((actions and wanted) != 0L) "" else " (the player does not list skip as allowed)"
         try {
-            when (cmd) {
-                MusicCommands.PREV_TRACK -> pick.transportControls.skipToPrevious()
-                MusicCommands.NEXT_TRACK -> pick.transportControls.skipToNext()
+            // Send it as a media button press (key down, then up), the same as a headphone or
+            // car "next" button. Some players, Apple Music among them, ignore the direct skip
+            // call but handle button presses. Only if the player refuses the button do we fall
+            // back to the direct call, so a track is never skipped twice.
+            val key = if (cmd == MusicCommands.PREV_TRACK) KeyEvent.KEYCODE_MEDIA_PREVIOUS
+                      else KeyEvent.KEYCODE_MEDIA_NEXT
+            val downOk = pick.dispatchMediaButtonEvent(KeyEvent(KeyEvent.ACTION_DOWN, key))
+            val upOk = pick.dispatchMediaButtonEvent(KeyEvent(KeyEvent.ACTION_UP, key))
+            val how = if (downOk && upOk) {
+                "as a button press"
+            } else {
+                when (cmd) {
+                    MusicCommands.PREV_TRACK -> pick.transportControls.skipToPrevious()
+                    MusicCommands.NEXT_TRACK -> pick.transportControls.skipToNext()
+                }
+                "as a skip command (button press refused)"
             }
-            RelayState.commands = "$at swipe $what sent to ${pick.packageName}$allowed"
+            RelayState.commands = "$at swipe $what sent to ${pick.packageName} $how$allowed"
         } catch (e: Exception) {
             // The player went away between the swipe and now; nothing to skip.
             RelayState.commands = "$at swipe $what failed: ${e.javaClass.simpleName}"

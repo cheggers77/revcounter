@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.5.2
+
+- **Track skip for Apple Music** (app only, no reflash needed): the swipe reached Apple Music
+  but it ignored the direct skip command. The app now sends a media button press (like a
+  headphone or car "next" button), and only falls back to the direct command if the player
+  refuses the button. The "Swipe control" line says which way was used. Not tested on the
+  phone yet.
+
 ## 1.5.1
 
 - **Track skip fix attempt** (app only, no reflash needed): the gauge showed "NEXT" but the
