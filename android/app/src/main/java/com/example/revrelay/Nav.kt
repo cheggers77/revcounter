@@ -34,18 +34,51 @@ data class NavInfo(
 
         private val TRIP_SEPARATORS = Regex("""\s*[\u00b7\u2022|\u2013\u2014]\s*""")
 
+        private val CLOCK = Regex("""\b(\d{1,2})[:.](\d{2})\s*([ap])?\.?\s*m?\.?\b""", RegexOption.IGNORE_CASE)
+        private val HAS_TIME_LEFT = Regex("""\b\d+\s*(min|mins|hr|hrs|h)\b""", RegexOption.IGNORE_CASE)
+
         /**
          * The trip line from the notification's sub-text, shown as Maps wrote it: its
          * separators ("·") become two spaces, and the text is reduced to plain ASCII.
+         *
+         * Maps may only give the arrival time (e.g. "14:32 ETA"). Then the time left is
+         * worked out from it and added: "14:32 ETA  18 min". Maps does not give the distance
+         * left, so that cannot be shown.
          */
-        fun tripText(sub: String?): String {
+        fun tripText(sub: String?, now: java.time.LocalTime = java.time.LocalTime.now()): String {
             if (sub.isNullOrBlank()) return ""
-            return sub.split(TRIP_SEPARATORS)
+            val base = sub.split(TRIP_SEPARATORS)
                 .map { NavParser.ascii(it) }
                 .filter { it.isNotEmpty() }
                 .joinToString("  ")
-                .take(TRIP_LEN)
-                .trim()
+            if (HAS_TIME_LEFT.containsMatchIn(base)) return base.take(TRIP_LEN).trim()
+            val left = minutesUntil(base, now) ?: return base.take(TRIP_LEN).trim()
+            return "$base  ${formatLeft(left)}".take(TRIP_LEN).trim()
+        }
+
+        /** Minutes from [now] to the first clock time in [text], or null if there is none. */
+        private fun minutesUntil(text: String, now: java.time.LocalTime): Int? {
+            val m = CLOCK.find(text) ?: return null
+            val h = m.groupValues[1].toIntOrNull() ?: return null
+            val min = m.groupValues[2].toIntOrNull() ?: return null
+            if (h > 23 || min > 59) return null
+            val nowMin = now.hour * 60 + now.minute
+            fun until(hour: Int) = ((hour * 60 + min) - nowMin + 1440) % 1440
+            val ampm = m.groupValues[3].lowercase()
+            return when {
+                ampm == "a" -> if (h > 12) null else until(h % 12)
+                ampm == "p" -> if (h > 12) null else until(h % 12 + 12)
+                // No am/pm: a 24-hour time, or a 12-hour one with the am/pm left off. Take
+                // whichever reading is sooner, since the arrival is always ahead.
+                h <= 12 -> minOf(until(h % 12), until(h % 12 + 12))
+                else -> until(h)
+            }
+        }
+
+        private fun formatLeft(minutes: Int): String = when {
+            minutes < 1 -> "<1 min"
+            minutes < 60 -> "$minutes min"
+            else -> "${minutes / 60} hr ${minutes % 60} min"
         }
 
         fun name(code: Int) = when (code) {

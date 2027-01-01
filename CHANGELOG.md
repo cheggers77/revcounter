@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.6.1
+
+- **Time left on the trip line** (app only, no reflash needed): on a real route Google Maps
+  only gives the arrival time. The app now works out the time left from it and adds it, e.g.
+  "14:32 ETA  18 min". Maps does not send the distance left, so it is not shown. Not tested
+  on the phone yet.
+
 ## 1.6.0
 
 Needs the new app and a reflashed gauge. Not tested on the phone or the gauge yet.
