@@ -11,7 +11,7 @@
 // ---- Needle smoothing (see glideRpm in main.cpp) ----
 // Each new reading from the phone makes the needle glide to it, taking about one reading
 // interval. A longer glide is smoother but lags more.
-#define RPM_GLIDE_PCT       100  // glide time as a % of the gap between readings (lower = less lag, more stop-start)
+#define RPM_GLIDE_PCT       70   // glide time as a % of the gap between readings (lower = less lag, more stop-start)
 #define RPM_INTERVAL_DEFAULT_MS 170  // assumed gap between readings until two have arrived
 #define RPM_FILTER_MS       25   // light extra smoothing of the needle's corners (0 = none would be rough)
 #define RPM_EXTRAP_MAX_MS  200   // when a reading is late, carry on at the last rate for at most this long
