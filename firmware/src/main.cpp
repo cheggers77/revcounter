@@ -78,6 +78,7 @@ static uint32_t rpmSampleMs = 0;  // when the newest reading arrived (0 = none y
 static float rpmFrom = 0;         // where the needle was when that reading arrived
 static float rpmTo = 0;           // the newest reading
 static float rpmSlope = 0;        // revs per millisecond between the last two readings
+static float rpmStep = 0;         // change between the last two readings
 static float rpmIntervalMs = RPM_INTERVAL_DEFAULT_MS;  // smoothed gap between readings
 static uint32_t rpmReads = 0, rpmMaxGapMs = 0;         // for the serial report
 
@@ -93,8 +94,10 @@ static float glideRpm(uint32_t now, uint32_t sampleMs, float rpm, float shown) {
         if (slope > 12.0f) slope = 12.0f;  // 12 rpm/ms is faster than the engine can rev
         if (slope < -12.0f) slope = -12.0f;
         rpmSlope = slope;
+        rpmStep = rpm - rpmTo;
       } else {
         rpmSlope = 0;
+        rpmStep = 0;
       }
       rpmFrom = shown;
     } else {
@@ -116,8 +119,10 @@ static float glideRpm(uint32_t now, uint32_t sampleMs, float rpm, float shown) {
     float extra = since - glide;
     if (extra > RPM_EXTRAP_MAX_MS) extra = RPM_EXTRAP_MAX_MS;
     float lead = rpmSlope * extra;
-    if (lead > RPM_LEAD_MAX_RPM) lead = RPM_LEAD_MAX_RPM;
-    if (lead < -RPM_LEAD_MAX_RPM) lead = -RPM_LEAD_MAX_RPM;
+    // The limit follows the size of the last step, so a fast drop or pull is not cut short.
+    const float cap = fminf(fabsf(rpmStep), (float)RPM_LEAD_MAX_RPM);
+    if (lead > cap) lead = cap;
+    if (lead < -cap) lead = -cap;
     r = rpmTo + lead;
   }
   if (r < 0) r = 0;

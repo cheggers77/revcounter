@@ -15,7 +15,7 @@
 #define RPM_INTERVAL_DEFAULT_MS 170  // assumed gap between readings until two have arrived
 #define RPM_FILTER_MS       25   // light extra smoothing of the needle's corners (0 = none would be rough)
 #define RPM_EXTRAP_MAX_MS  200   // when a reading is late, carry on at the last rate for at most this long
-#define RPM_LEAD_MAX_RPM   100   // ...and never more than this many rpm past the newest reading
+#define RPM_LEAD_MAX_RPM   300   // ...and never more than this many rpm, or more than the last step, past the newest reading
 #define SPEED_FILTER_MS    100   // the same, for the speed
 #define DATA_TIMEOUT_MS 1500  // no RPM update for this long => "NO DATA"
 #define ALERT_SHOW_MS   5000  // how long a WhatsApp sender pop-up stays on screen
