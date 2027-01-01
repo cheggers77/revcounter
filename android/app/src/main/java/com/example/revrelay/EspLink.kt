@@ -53,6 +53,11 @@ class EspLink(private val ctx: Context) {
         const val ART_MIN_MTU = 100  // below this, album art is not sent
     }
 
+    object Markers {
+        const val ART = 0xF8       // album art, RGB565 (firmware/src/rpm_link.h)
+        const val NAV_ICON = 0xF7  // Google Maps' turn arrow, 8-bit mask
+    }
+
     private val callback = object : BluetoothGattCallback() {
         override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
             if (newState == BluetoothProfile.STATE_CONNECTED) {
@@ -228,7 +233,12 @@ class EspLink(private val ctx: Context) {
         ) + dist
         val roadRoom = (mtu - 3 - header.size).coerceAtLeast(0)
         val road = n.road.toByteArray(Charsets.US_ASCII).take(minOf(roadRoom, NavInfo.ROAD_LEN)).toByteArray()
-        return write(g, ch, header + road)
+        // The trip line goes after the road, behind a 0 byte. Older gauge firmware stops
+        // reading the road at the 0 byte, so it simply ignores the trip line.
+        val tripRoom = (roadRoom - road.size - 1).coerceAtLeast(0)
+        val trip = n.trip.toByteArray(Charsets.US_ASCII).take(minOf(tripRoom, NavInfo.TRIP_LEN)).toByteArray()
+        val tail = if (trip.isEmpty()) ByteArray(0) else byteArrayOf(0) + trip
+        return write(g, ch, header + road + tail)
     }
 
     /**
@@ -349,27 +359,27 @@ class EspLink(private val ctx: Context) {
     /** Art only goes over a link with a raised MTU; with the default one it would take minutes. */
     fun artPossible(): Boolean = mtu >= ART_MIN_MTU
 
-    fun sendArtClear(): Boolean = writeArt(byteArrayOf(0xF8.toByte(), 0xFF.toByte(), 3))
+    fun sendArtClear(marker: Int = Markers.ART): Boolean = writeArt(byteArrayOf(marker.toByte(), 0xFF.toByte(), 3))
 
-    fun sendArtBegin(w: Int, h: Int, id: Int): Boolean = writeArt(
+    fun sendArtBegin(w: Int, h: Int, id: Int, marker: Int = Markers.ART): Boolean = writeArt(
         byteArrayOf(
-            0xF8.toByte(), 0xFF.toByte(), 0, w.toByte(), h.toByte(),
+            marker.toByte(), 0xFF.toByte(), 0, w.toByte(), h.toByte(),
             (id and 0xFF).toByte(), ((id shr 8) and 0xFF).toByte(),
         )
     )
 
     /** Sends [n] bytes of [data] starting at [offset]; the gauge expects them in order. */
-    fun sendArtData(data: ByteArray, offset: Int, n: Int): Boolean {
+    fun sendArtData(data: ByteArray, offset: Int, n: Int, marker: Int = Markers.ART): Boolean {
         val msg = ByteArray(5 + n)
-        msg[0] = 0xF8.toByte(); msg[1] = 0xFF.toByte(); msg[2] = 1
+        msg[0] = marker.toByte(); msg[1] = 0xFF.toByte(); msg[2] = 1
         msg[3] = (offset and 0xFF).toByte(); msg[4] = ((offset shr 8) and 0xFF).toByte()
         System.arraycopy(data, offset, msg, 5, n)
         return writeArt(msg)
     }
 
-    fun sendArtEnd(id: Int): Boolean = writeArt(
+    fun sendArtEnd(id: Int, marker: Int = Markers.ART): Boolean = writeArt(
         byteArrayOf(
-            0xF8.toByte(), 0xFF.toByte(), 2,
+            marker.toByte(), 0xFF.toByte(), 2,
             (id and 0xFF).toByte(), ((id shr 8) and 0xFF).toByte(),
         )
     )

@@ -9,6 +9,7 @@ data class NavInfo(
     val metres: Int = -1,       // -1 = unknown
     val distText: String = "",  // as Maps shows it, e.g. "0.3 mi"
     val road: String = "",
+    val trip: String = "",      // arrival time, time and distance left, e.g. "18 min  8.2 mi  14:32 ETA"
 ) {
     companion object {
         const val NONE = 0
@@ -29,6 +30,23 @@ data class NavInfo(
 
         const val DIST_LEN = 8   // must match NAV_DIST_LEN in firmware
         const val ROAD_LEN = 24  // must match NAV_ROAD_LEN in firmware
+        const val TRIP_LEN = 30  // must match NAV_TRIP_LEN in firmware
+
+        private val TRIP_SEPARATORS = Regex("""\s*[\u00b7\u2022|\u2013\u2014]\s*""")
+
+        /**
+         * The trip line from the notification's sub-text, shown as Maps wrote it: its
+         * separators ("·") become two spaces, and the text is reduced to plain ASCII.
+         */
+        fun tripText(sub: String?): String {
+            if (sub.isNullOrBlank()) return ""
+            return sub.split(TRIP_SEPARATORS)
+                .map { NavParser.ascii(it) }
+                .filter { it.isNotEmpty() }
+                .joinToString("  ")
+                .take(TRIP_LEN)
+                .trim()
+        }
 
         fun name(code: Int) = when (code) {
             STRAIGHT -> "straight"; SLIGHT_LEFT -> "slight left"; LEFT -> "left"

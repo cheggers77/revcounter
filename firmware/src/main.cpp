@@ -424,6 +424,7 @@ void loop() {
   f.alertType = alertType;
   f.alertText = alertText;
   f.nav = navActive ? &nav : nullptr;
+  if (navActive) f.navIcon = RpmLink::navIcon(f.navIconW, f.navIconH, f.navIconSeq);
   // Pop up on the other screens when the next turn is close.
   f.navPopup = navActive && nav.metres != 0xFFFF && nav.metres <= NAV_POPUP_M;
   const uint32_t drawStart = millis();

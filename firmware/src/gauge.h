@@ -56,6 +56,9 @@ struct GaugeFrame {
   uint16_t musicDurSec = 0;              // track length in seconds, 0 = unknown (no progress bar)
   uint32_t musicPosMs = 0;               // position now, in milliseconds
   const char *musicFlash = nullptr;      // "NEXT >" / "< PREVIOUS" for a moment after a swipe
+  const uint8_t *navIcon = nullptr;      // Google Maps' turn arrow, 8-bit mask, or nullptr
+  uint8_t navIconW = 0, navIconH = 0;
+  uint32_t navIconSeq = 0;               // changes with each new arrow
   uint8_t brightLevel = 0;          // 1..brightLevels while the brightness bar is shown, else 0
   uint8_t brightLevels = 0;
 };

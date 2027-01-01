@@ -632,6 +632,57 @@ void distText(const NavInfo &n, char *buf, size_t len) {
   }
 }
 
+// Mixes two RGB565 colours: a = 0 gives bg, a = 255 gives fg.
+uint16_t blend565(uint16_t bg, uint16_t fg, uint8_t a) {
+  const int r = ((bg >> 11) * (255 - a) + (fg >> 11) * a) / 255;
+  const int g = (((bg >> 5) & 0x3F) * (255 - a) + ((fg >> 5) & 0x3F) * a) / 255;
+  const int b = ((bg & 0x1F) * (255 - a) + (fg & 0x1F) * a) / 255;
+  return (uint16_t)((r << 11) | (g << 5) | b);
+}
+
+// Google Maps' turn arrow, turned from the 8-bit mask into colour pixels: full size for the
+// nav screen and half size for the pop-up. Rebuilt only when a new arrow arrives or the
+// theme changes, because blending every pixel each frame would slow the screen down.
+struct NavIconCache {
+  uint16_t *big = nullptr;    // NAV_ICON_MAX x NAV_ICON_MAX
+  uint16_t *small = nullptr;  // half that
+  uint32_t seq = 0;
+  bool light = false;
+  bool valid = false;
+  uint8_t w = 0, h = 0;
+};
+NavIconCache g_navIconCache;
+
+// Draws the arrow centred on (cx, cy). Returns false if there is none to draw.
+bool drawNavIcon(const GaugeFrame &f, int cx, int cy, bool half) {
+  if (f.navIcon == nullptr || f.navIconW == 0 || f.navIconH == 0) return false;
+  NavIconCache &c = g_navIconCache;
+  if (c.big == nullptr) {
+    c.big = (uint16_t *)ps_malloc((size_t)NAV_ICON_MAX * NAV_ICON_MAX * 2);
+    c.small = (uint16_t *)ps_malloc((size_t)(NAV_ICON_MAX / 2) * (NAV_ICON_MAX / 2) * 2);
+    if (c.big == nullptr || c.small == nullptr) return false;
+  }
+  if (!c.valid || c.seq != f.navIconSeq || c.light != g_light) {
+    const int w = f.navIconW, h = f.navIconH;
+    for (int i = 0; i < w * h; i++) c.big[i] = blend565(C_BLACK, C_NORMAL, f.navIcon[i]);
+    const int sw = w / 2, sh = h / 2;
+    for (int y = 0; y < sh; y++) {
+      for (int x = 0; x < sw; x++) {
+        const uint8_t *p = f.navIcon + (2 * y) * w + 2 * x;
+        const int a = (p[0] + p[1] + p[w] + p[w + 1] + 2) / 4;
+        c.small[y * sw + x] = blend565(C_BLACK, C_NORMAL, (uint8_t)a);
+      }
+    }
+    c.w = (uint8_t)w;
+    c.h = (uint8_t)h;
+    c.seq = f.navIconSeq;
+    c.light = g_light;
+    c.valid = true;
+  }
+  const int w = half ? c.w / 2 : c.w, h = half ? c.h / 2 : c.h;
+  cv->draw16bitRGBBitmap(cx - w / 2, cy - h / 2, half ? c.small : c.big, w, h);
+  return true;
+}
 void drawNavScreen(const GaugeFrame &f, bool live) {
   if (f.nav == nullptr) {
     centerTextF(&Montserrat_Bold_36, "NO ROUTE", CX, CY - 20, C_IDLE);
@@ -648,8 +699,17 @@ void drawNavScreen(const GaugeFrame &f, bool live) {
     snprintf(top, sizeof(top), "%s MPH", num);
   }
   centerTextF(&Montserrat_Medium_24, top, CX, CY - 185, C_TICK);
+  // Trip line: time left, distance left, arrival time, as Maps shows them.
+  if (n.trip[0]) {
+    static FitSlot tripSlot;
+    centerTextF(&Montserrat_SemiBold_18, fitText(tripSlot, &Montserrat_SemiBold_18, n.trip, 320), CX,
+                CY - 152, C_NAV);
+  }
 
-  drawManeuver(CX, CY - 50, 85, n.maneuver, n.exitNum, C_NORMAL);
+  // Google's own arrow when the phone has sent it, otherwise the gauge's drawn one.
+  if (!drawNavIcon(f, CX, CY - 50, false)) {
+    drawManeuver(CX, CY - 50, 85, n.maneuver, n.exitNum, C_NORMAL);
+  }
   distText(n, d, sizeof(d));
   if (d[0]) centerTextF(&Montserrat_Bold_52, d, CX, CY + 70, C_NORMAL);
   if (n.road[0]) {
@@ -659,13 +719,15 @@ void drawNavScreen(const GaugeFrame &f, bool live) {
   }
 }
 
-void drawNavPopup(const NavInfo &n) {
+void drawNavPopup(const GaugeFrame &f, const NavInfo &n) {
   const int bw = 380, bh = 150;
   const int bx = CX - bw / 2, by = CY - bh / 2 + 5;
   cv->fillRoundRect(bx, by, bw, bh, 18, C_BLACK);
   cv->drawRoundRect(bx, by, bw, bh, 18, C_NAV);
   cv->drawRoundRect(bx + 1, by + 1, bw - 2, bh - 2, 17, C_NAV);
-  drawManeuver(bx + 85, by + bh / 2, 48, n.maneuver, n.exitNum, C_NORMAL);
+  if (!drawNavIcon(f, bx + 85, by + bh / 2, true)) {
+    drawManeuver(bx + 85, by + bh / 2, 48, n.maneuver, n.exitNum, C_NORMAL);
+  }
   char d[16];
   distText(n, d, sizeof(d));
   if (d[0]) centerTextF(&Montserrat_Bold_36, d, bx + 262, by + 52, C_NORMAL);
@@ -1327,7 +1389,7 @@ void gaugeDraw(const GaugeFrame &f) {
     centerTextF(&Montserrat_SemiBold_18, alertTitle(f.alertType), CX, by + 30, alertCol);
     centerTextF(&Montserrat_Bold_36, f.alertText, CX, by + 78, C_NORMAL);
   } else if (f.navPopup && f.nav != nullptr && f.screen != GaugeScreen::Nav) {
-    drawNavPopup(*f.nav);
+    drawNavPopup(f, *f.nav);
   } else if (f.warmedUp && f.screen != GaugeScreen::Engine) {
     drawWarmedUpPopup();
   }

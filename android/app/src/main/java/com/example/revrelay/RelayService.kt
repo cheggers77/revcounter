@@ -604,13 +604,10 @@ class RelayService : Service() {
         var sentMusicVersion = -1
         var lastMusicSend = 0L
         var musicTimeDue = false  // send the track length and position after the music message
-        // Album art goes out in pieces, at the lowest priority: 0 idle, 1 clear, 2 begin, 3 data, 4 end.
-        var sentArtVersion = -1
-        var artBytes: ByteArray? = null
-        var artPhase = 0
-        var artOffset = 0
-        var artId = 0
-        var artFails = 0
+        // Pictures go out in pieces, at the lowest priority: Google's turn arrow first (it
+        // matters more while riding and is smaller), then the album art.
+        val navIconTx = ImageTransfer(EspLink.Markers.NAV_ICON, NavIcon.SIZE, NavIcon.SIZE)
+        val artTx = ImageTransfer(EspLink.Markers.ART, MusicArt.SIZE, MusicArt.SIZE)
         var sentWeatherVersion = -1
         var lastWeatherSend = 0L
         var lastTripSend = 0L
@@ -628,9 +625,8 @@ class RelayService : Service() {
                 sentNavVersion = -1   // and re-send the current route
                 sentWeatherVersion = -1  // and the weather
                 sentMusicVersion = -1    // and what is playing
-                sentArtVersion = -1      // and its album art
-                artPhase = 0
-                artFails = 0
+                artTx.reset()            // and its album art
+                navIconTx.reset()        // and the turn arrow
             }
             val now = System.currentTimeMillis()
             val fresh = now - latestAt < STALE_MS
@@ -659,16 +655,11 @@ class RelayService : Service() {
             val (musicVersion, music) = MusicBus.snapshot()
             val musicDue = musicVersion != sentMusicVersion ||
                 (music != null && now - lastMusicSend >= MUSIC_KEEPALIVE_MS)
-            // Album art: a new picture (or none) restarts the transfer.
+            // Pictures: a new one (or none) restarts its transfer.
             val (artVersion, art) = MusicBus.artSnapshot()
-            if (artVersion != sentArtVersion) {
-                sentArtVersion = artVersion
-                artBytes = art
-                artOffset = 0
-                artId = (artId + 1) and 0xFFFF
-                artPhase = if (art == null) 1 else 2
-                artFails = 0
-            }
+            artTx.update(artVersion, art)
+            val (iconVersion, icon) = NavIcon.snapshot()
+            navIconTx.update(iconVersion, icon)
             val ok = when {
                 alert != null -> {
                     RelayState.lastAlert = when (alert.type) {
@@ -722,35 +713,15 @@ class RelayService : Service() {
                     lastTimeOnly = now
                     link.send(-1, -1)
                 }
-                artPhase != 0 -> {
-                    val a = artBytes
-                    val sent = when {
-                        artPhase == 1 -> link.sendArtClear().also { if (it) artPhase = 0 }
-                        a == null || !link.artPossible() -> { artPhase = 0; true }
-                        artPhase == 2 -> link.sendArtBegin(MusicArt.SIZE, MusicArt.SIZE, artId)
-                            .also { if (it) artPhase = 3 }
-                        artPhase == 3 -> {
-                            val n = minOf(link.artChunkSize(), a.size - artOffset)
-                            link.sendArtData(a, artOffset, n).also {
-                                if (it) {
-                                    artOffset += n
-                                    if (artOffset >= a.size) artPhase = 4
-                                }
-                            }
-                        }
-                        else -> link.sendArtEnd(artId).also { if (it) artPhase = 0 }
-                    }
-                    // A refused write (Android is busy) is tried again on the next pass. Only a
-                    // long run of them counts as a lost connection.
-                    if (sent) { artFails = 0; true } else ++artFails < 30
-                }
+                navIconTx.busy -> navIconTx.step(link)
+                artTx.busy -> artTx.step(link)
                 else -> true
             }
             if (!ok) {
                 link.close()
                 RelayState.esp = "Gauge connection lost"
             }
-            sleepQuiet(if (artPhase != 0) 8L else 20L)
+            sleepQuiet(if (navIconTx.busy || artTx.busy) 8L else 20L)
         }
         link.close()
     }

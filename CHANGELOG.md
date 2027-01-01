@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.6.0
+
+Needs the new app and a reflashed gauge. Not tested on the phone or the gauge yet.
+
+- **Trip line on the navigation screen:** time left, distance left and arrival time, as
+  Google Maps shows them in its notification (for example "18 min  8.2 mi  14:32 ETA"),
+  under the speed at the top. The text is passed on as Maps writes it, not worked out, so it
+  follows the phone's language and units.
+- **Google's own turn arrow** on the navigation screen and in the turn pop-up on the other
+  screens, in place of the arrow the gauge draws from the instruction text. The app takes the
+  picture from the Maps notification and sends it as a 144 x 144 mask, coloured on the gauge
+  to suit dark or light mode. It goes over Bluetooth in pieces at low priority (before album
+  art), so it appears about a second after each new instruction; until then, or if Maps sends
+  no picture, the gauge's own arrow is shown.
+- The "Nav debug" line in the app now also shows the trip text and what arrow was found.
+- New message `0xFFF7` (turn arrow); the navigation message gains the trip line after the
+  road. Both are described in `rpm_link.h`. Older firmware ignores them.
+
 ## 1.5.2
 
 - **Track skip for Apple Music** (app only, no reflash needed): the swipe reached Apple Music

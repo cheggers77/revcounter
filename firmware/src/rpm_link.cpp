@@ -45,72 +45,84 @@ BLECharacteristic *g_cmdChar = nullptr;  // notify characteristic: commands to t
 MusicTime g_musicTime;
 uint32_t g_musicTimeSeq = 0;
 
-// Album art. Two buffers: a new image is received into the one that is not on show, so the
-// art being drawn is never overwritten part way. Written by the BLE task, read by loop().
-constexpr size_t ART_BYTES = (size_t)MUSIC_ART_MAX * MUSIC_ART_MAX * sizeof(uint16_t);
-uint8_t *g_artBuf[2] = {nullptr, nullptr};
-int g_artLastIdx = -1;  // buffer that last held a complete image
-int g_artRxIdx = 0;     // buffer being filled
-bool g_artRxOk = false;
-uint8_t g_artRxW = 0, g_artRxH = 0;
-uint16_t g_artRxId = 0;
-uint32_t g_artRxExpect = 0, g_artRxGot = 0;
-const uint16_t *volatile g_artShown = nullptr;  // complete image on show, or nullptr
-volatile uint8_t g_artW = 0, g_artH = 0;
+// A picture sent from the phone in pieces (album art, Google's turn arrow). Two buffers: a
+// new image is received into the one that is not on show, so the picture being drawn is
+// never overwritten part way. Written by the BLE task, read by loop().
+struct ImageSlot {
+  const uint8_t maxSide;        // largest width / height accepted
+  const uint8_t bytesPerPixel;  // 2 = RGB565, 1 = 8-bit mask
+  uint8_t *buf[2] = {nullptr, nullptr};
+  int lastIdx = -1;  // buffer that last held a complete image
+  int rxIdx = 0;     // buffer being filled
+  bool rxOk = false;
+  uint8_t rxW = 0, rxH = 0;
+  uint16_t rxId = 0;
+  uint32_t rxExpect = 0, rxGot = 0;
+  const uint8_t *volatile shown = nullptr;  // complete image on show, or nullptr
+  volatile uint8_t w = 0, h = 0;
+  volatile uint32_t seq = 0;  // goes up each time a new complete image is shown
 
-// Handles an album art message (bytes 0-1 already checked). See rpm_link.h.
+  ImageSlot(uint8_t side, uint8_t bpp) : maxSide(side), bytesPerPixel(bpp) {}
+};
+
+ImageSlot g_art(MUSIC_ART_MAX, 2);     // album art, RGB565
+ImageSlot g_navIcon(NAV_ICON_MAX, 1);  // Google Maps' turn arrow, 8-bit mask
+
+// Handles an image message for slot s (bytes 0-1 already checked). See rpm_link.h.
 template <typename T>
-void handleArt(const T &v) {
+void handleImage(ImageSlot &s, const T &v) {
   const size_t len = v.length();
   if (len < 3) return;
   switch ((uint8_t)v[2]) {
     case 0: {  // begin
-      g_artShown = nullptr;
-      g_artRxOk = false;
+      s.shown = nullptr;
+      s.rxOk = false;
       if (len < 7) return;
       const uint8_t w = (uint8_t)v[3], h = (uint8_t)v[4];
-      if (w == 0 || h == 0 || w > MUSIC_ART_MAX || h > MUSIC_ART_MAX) return;
+      if (w == 0 || h == 0 || w > s.maxSide || h > s.maxSide) return;
+      const size_t bytes = (size_t)s.maxSide * s.maxSide * s.bytesPerPixel;
       for (int i = 0; i < 2; i++) {
-        if (g_artBuf[i] == nullptr) g_artBuf[i] = (uint8_t *)ps_malloc(ART_BYTES);
-        if (g_artBuf[i] == nullptr) return;  // no memory: no art
+        if (s.buf[i] == nullptr) s.buf[i] = (uint8_t *)ps_malloc(bytes);
+        if (s.buf[i] == nullptr) return;  // no memory: no picture
       }
-      g_artRxIdx = (g_artLastIdx == 0) ? 1 : 0;
-      g_artRxW = w;
-      g_artRxH = h;
-      g_artRxId = (uint16_t)((uint8_t)v[5] | ((uint8_t)v[6] << 8));
-      g_artRxExpect = (uint32_t)w * h * 2;
-      g_artRxGot = 0;
-      g_artRxOk = true;
+      s.rxIdx = (s.lastIdx == 0) ? 1 : 0;
+      s.rxW = w;
+      s.rxH = h;
+      s.rxId = (uint16_t)((uint8_t)v[5] | ((uint8_t)v[6] << 8));
+      s.rxExpect = (uint32_t)w * h * s.bytesPerPixel;
+      s.rxGot = 0;
+      s.rxOk = true;
       break;
     }
     case 1: {  // data
-      if (!g_artRxOk || len < 5) return;
+      if (!s.rxOk || len < 5) return;
       const uint32_t off = (uint32_t)((uint8_t)v[3] | ((uint8_t)v[4] << 8));
       const uint32_t n = (uint32_t)(len - 5);
-      if (off != g_artRxGot || off + n > g_artRxExpect) {
-        g_artRxOk = false;  // a gap or too much data: drop this image
+      if (off != s.rxGot || off + n > s.rxExpect) {
+        s.rxOk = false;  // a gap or too much data: drop this image
         return;
       }
-      uint8_t *dst = g_artBuf[g_artRxIdx] + off;
+      uint8_t *dst = s.buf[s.rxIdx] + off;
       for (uint32_t i = 0; i < n; i++) dst[i] = (uint8_t)v[5 + i];
-      g_artRxGot += n;
+      s.rxGot += n;
       break;
     }
     case 2: {  // end
-      if (!g_artRxOk || len < 5) return;
+      if (!s.rxOk || len < 5) return;
       const uint16_t id = (uint16_t)((uint8_t)v[3] | ((uint8_t)v[4] << 8));
-      if (id == g_artRxId && g_artRxGot == g_artRxExpect) {
-        g_artLastIdx = g_artRxIdx;
-        g_artW = g_artRxW;  // size first, then the pointer that makes the image visible
-        g_artH = g_artRxH;
-        g_artShown = (const uint16_t *)g_artBuf[g_artRxIdx];
+      if (id == s.rxId && s.rxGot == s.rxExpect) {
+        s.lastIdx = s.rxIdx;
+        s.w = s.rxW;  // size first, then the pointer that makes the image visible
+        s.h = s.rxH;
+        s.seq = s.seq + 1;
+        s.shown = s.buf[s.rxIdx];
       }
-      g_artRxOk = false;
+      s.rxOk = false;
       break;
     }
     default:  // clear
-      g_artShown = nullptr;
-      g_artRxOk = false;
+      s.shown = nullptr;
+      s.rxOk = false;
       break;
   }
 }
@@ -145,7 +157,13 @@ class RpmCb : public BLECharacteristicCallbacks {
 
     // Album art message: bytes 0-1 = 0xFFF8 marker (see rpm_link.h).
     if (v.length() >= 3 && (uint8_t)v[0] == 0xF8 && (uint8_t)v[1] == 0xFF) {
-      handleArt(v);
+      handleImage(g_art, v);
+      return;
+    }
+
+    // Turn arrow message: bytes 0-1 = 0xFFF7 marker, same layout as album art.
+    if (v.length() >= 3 && (uint8_t)v[0] == 0xF7 && (uint8_t)v[1] == 0xFF) {
+      handleImage(g_navIcon, v);
       return;
     }
 
@@ -250,6 +268,10 @@ class RpmCb : public BLECharacteristicCallbacks {
       n.metres = (uint16_t)((uint8_t)v[4] | ((uint8_t)v[5] << 8));
       copyAscii(v, 6, NAV_DIST_LEN, n.dist);
       copyAscii(v, 6 + NAV_DIST_LEN, NAV_ROAD_LEN, n.road);
+      // Trip line (optional): after the road, behind a 0 byte.
+      size_t z = 6 + NAV_DIST_LEN;
+      while (z < v.length() && (uint8_t)v[z] != 0) z++;
+      if (z < v.length()) copyAscii(v, z + 1, NAV_TRIP_LEN, n.trip);
       portENTER_CRITICAL(&g_navMux);
       g_nav = n;
       g_navSeq++;
@@ -384,9 +406,17 @@ bool takeMusicTime(MusicTime &out) {
 }
 
 const uint16_t *musicArt(uint8_t &w, uint8_t &h) {
-  const uint16_t *p = g_artShown;
-  w = g_artW;
-  h = g_artH;
+  const uint8_t *p = g_art.shown;
+  w = g_art.w;
+  h = g_art.h;
+  return (const uint16_t *)p;
+}
+
+const uint8_t *navIcon(uint8_t &w, uint8_t &h, uint32_t &seq) {
+  const uint8_t *p = g_navIcon.shown;
+  w = g_navIcon.w;
+  h = g_navIcon.h;
+  seq = g_navIcon.seq;
   return p;
 }
 

@@ -25,6 +25,8 @@
 //   bytes 4-5  distance to the maneuver in metres (uint16, 0xFFFF = unknown)
 //   bytes 6-13 distance text as Maps shows it, ASCII, NUL-padded (NAV_DIST_LEN)
 //   bytes 14.. road name, ASCII (up to NAV_ROAD_LEN)
+//   then optionally a 0 byte and the trip line, ASCII (up to NAV_TRIP_LEN), as Maps shows
+//   it: time left, distance left, arrival time.
 //   Needs a raised MTU for the full road name; with the default MTU it is cut to 6 chars.
 //
 // Weather message (bytes 0-1 = 0xFD 0xFF, i.e. 0xFFFD), 14 bytes:
@@ -54,6 +56,10 @@
 //   2 end: 3-4 image id. The image is shown only if every byte arrived.
 //   3 clear: hides the art.
 //   Needs the raised MTU (about 176 pixel bytes per message).
+//
+// Turn arrow messages (bytes 0-1 = 0xF7 0xFF, i.e. 0xFFF7): the same four operations as
+// album art, but the picture is an 8-bit mask, one byte per pixel (0 = background,
+// 255 = arrow), up to NAV_ICON_MAX each way. This is Google Maps' own arrow for the turn.
 //
 // Engine message (bytes 0-1 = 0xFB 0xFF, i.e. 0xFFFB), 6 bytes:
 //   2 flags (bit0 coolant valid, bit1 voltage valid), 3 coolant in degrees C + 40,
@@ -109,4 +115,8 @@ bool takeMusicTime(MusicTime &out);
 // The album art received in full, as w x h RGB565 pixels (host byte order), or nullptr if
 // there is none. The buffer stays valid until the phone starts the next image.
 const uint16_t *musicArt(uint8_t &w, uint8_t &h);
+
+// Google Maps' turn arrow received in full, as a w x h 8-bit mask, or nullptr if there is
+// none. seq changes whenever a new arrow is shown, so the caller can cache its drawing.
+const uint8_t *navIcon(uint8_t &w, uint8_t &h, uint32_t &seq);
 }  // namespace RpmLink

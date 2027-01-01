@@ -285,6 +285,7 @@ class AlertListener : NotificationListenerService() {
         if (sbn.key == navKey) {
             navKey = null
             NavBus.update(null)  // navigation ended
+            NavIcon.clear()
             RelayState.navDebug = "Navigation ended"
         }
     }
@@ -299,7 +300,10 @@ class AlertListener : NotificationListenerService() {
 
     private fun handleNav(sbn: StatusBarNotification, n: Notification) {
         if (!AlertPrefs.navEnabled(this)) {
-            if (navKey != null) NavBus.update(null)
+            if (navKey != null) {
+                NavBus.update(null)
+                NavIcon.clear()
+            }
             navKey = null
             return
         }
@@ -309,15 +313,17 @@ class AlertListener : NotificationListenerService() {
         val big = ex?.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()
         val sub = ex?.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()
 
-        val nav = NavParser.parse(listOf(title, text, big))
+        val nav = NavParser.parse(listOf(title, text, big)).copy(trip = NavInfo.tripText(sub))
         navKey = sbn.key
         NavBus.update(nav)
+        NavIcon.submit(this, n)  // Google's own turn arrow
 
         // Raw text for the debug line in the app, to fix the parser from real examples.
         RelayState.navDebug = "title=[${title.orEmpty()}] text=[${text.orEmpty()}] " +
             "big=[${big.orEmpty()}] sub=[${sub.orEmpty()}]\n=> ${NavInfo.name(nav.maneuver)}" +
             (if (nav.exitNum > 0) " exit ${nav.exitNum}" else "") +
-            ", ${nav.distText.ifEmpty { "?" }} (${nav.metres} m), road=[${nav.road}]"
+            ", ${nav.distText.ifEmpty { "?" }} (${nav.metres} m), road=[${nav.road}], trip=[${nav.trip}]" +
+            "\narrow: ${NavIcon.info}"  // from the previous update; the new one is still being read
     }
 
     // ---- calls ------------------------------------------------------------------------
