@@ -55,6 +55,7 @@ struct GaugeFrame {
   uint8_t musicArtW = 0, musicArtH = 0;
   uint16_t musicDurSec = 0;              // track length in seconds, 0 = unknown (no progress bar)
   uint32_t musicPosMs = 0;               // position now, in milliseconds
+  const char *musicFlash = nullptr;      // "NEXT >" / "< PREVIOUS" for a moment after a swipe
   uint8_t brightLevel = 0;          // 1..brightLevels while the brightness bar is shown, else 0
   uint8_t brightLevels = 0;
 };

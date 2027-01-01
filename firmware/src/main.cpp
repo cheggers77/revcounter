@@ -36,6 +36,20 @@ static void toggleTheme() {
   }
 }
 
+// Track skipping: a sideways swipe on the music screen asks the phone to go to the previous
+// (swipe left) or next (swipe right) track, and the screen says so for a moment. Only on the
+// music screen, so a swipe anywhere else cannot skip a song.
+static const char *skipFlashText = nullptr;
+static uint32_t skipFlashUntil = 0;
+
+static void skipTrack(bool next, uint32_t now) {
+  if (screen != GaugeScreen::Music) return;
+  if (!RpmLink::sendCommand(next ? CMD_NEXT_TRACK : CMD_PREV_TRACK)) return;  // no phone
+  skipFlashText = next ? "NEXT >" : "< PREVIOUS";
+  skipFlashUntil = now + SKIP_FLASH_MS;
+  Serial.printf("Music: %s track requested\n", next ? "next" : "previous");
+}
+
 static void applyBrightness(bool save) {
   gaugeSetBrightness(BRIGHT_LEVELS[brightIdx]);
   if (save) {
@@ -181,6 +195,12 @@ void loop() {
       break;
     case Touch::Event::ToggleTheme:
       toggleTheme();
+      break;
+    case Touch::Event::SwipeLeft:  // back to the previous track
+      skipTrack(false, now);
+      break;
+    case Touch::Event::SwipeRight:  // forward to the next track
+      skipTrack(true, now);
       break;
     default:
       break;
@@ -375,6 +395,7 @@ void loop() {
   f.music = musicPtr;
   f.musicDurSec = musicDurSec;
   f.musicPosMs = musicPosMs;
+  if (skipFlashText != nullptr && (int32_t)(skipFlashUntil - now) > 0) f.musicFlash = skipFlashText;
   if (musicPtr != nullptr && state != GaugeState::Demo) {
     f.musicArt = RpmLink::musicArt(f.musicArtW, f.musicArtH);
   }

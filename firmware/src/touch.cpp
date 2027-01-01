@@ -93,6 +93,9 @@ Event poll(uint32_t now) {
     const bool isTap = held <= TOUCH_TAP_MAX_MS && dx <= TOUCH_TAP_SLOP && dy <= TOUCH_TAP_SLOP;
     // A swipe is mostly vertical: far enough, and at least twice as far up/down as sideways.
     const bool isSwipe = held <= TOUCH_SWIPE_MAX_MS && dy >= TOUCH_SWIPE_MIN && dy >= 2 * dx;
+    // A sideways swipe: further than a vertical one (gloves), and at least twice as far
+    // sideways as up/down.
+    const bool isHSwipe = held <= TOUCH_SWIPE_MAX_MS && dx >= TOUCH_HSWIPE_MIN && dx >= 2 * dy;
     const bool isLong = held >= TOUCH_LONG_MS && dx <= TOUCH_TAP_SLOP && dy <= TOUCH_TAP_SLOP;
     if (now - g_lastEventAt < TOUCH_DEBOUNCE_MS) return Event::None;
     if (isLong) {
@@ -104,6 +107,12 @@ Event poll(uint32_t now) {
       g_lastEventAt = now;
       Serial.printf("Touch: tap at x=%d y=%d\n", g_x0, g_y0);
       return g_x0 >= LCD_WIDTH / 2 ? Event::Next : Event::Prev;
+    }
+    if (isHSwipe) {
+      g_lastEventAt = now;
+      const bool left = g_x < g_x0;  // finger moved towards the left of the screen
+      Serial.printf("Touch: swipe %s (dx=%d)\n", left ? "left" : "right", (int)(g_x - g_x0));
+      return left ? Event::SwipeLeft : Event::SwipeRight;
     }
     if (isSwipe) {
       g_lastEventAt = now;

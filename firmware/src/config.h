@@ -26,6 +26,7 @@
 #define TOUCH_FLIP_X        0    // set to 1 if the right half goes backwards
 #define TOUCH_FLIP_Y        0    // set to 1 if swiping up makes it dimmer
 #define TOUCH_SWIPE_MIN    70    // pixels of vertical travel that count as a swipe
+#define TOUCH_HSWIPE_MIN  100    // pixels of sideways travel that count as a left/right swipe
 #define TOUCH_SWIPE_MAX_MS 1500  // slower than this is not a swipe
 #define TOUCH_LONG_MS     1200   // press and hold this long (not moving) to switch dark / light
 #define BRIGHT_POPUP_MS   1500   // how long the brightness bar stays on screen
@@ -35,6 +36,7 @@
 
 // ---- Music ----
 #define MUSIC_TIMEOUT_MS 20000   // no music update for this long => treat as nothing playing
+#define SKIP_FLASH_MS      900   // how long "NEXT" / "PREVIOUS" shows after a track-skip swipe
 
 // ---- Engine status (coolant temperature and battery voltage) ----
 #define ENGINE_WARM_C          70    // below this: "warming up"; reaching it: "warmed up"
@@ -58,3 +60,5 @@
 // Must match android/.../Uuids.kt
 #define RPM_SERVICE_UUID "7d6c0001-5a3b-4f1e-9c2d-1b8e4a6f0001"
 #define RPM_CHAR_UUID    "7d6c0002-5a3b-4f1e-9c2d-1b8e4a6f0001"
+// The gauge sends one-byte commands to the phone (track skip) on this notify characteristic.
+#define CMD_CHAR_UUID    "7d6c0003-5a3b-4f1e-9c2d-1b8e4a6f0001"

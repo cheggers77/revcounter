@@ -5,6 +5,7 @@ import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothGatt
 import android.bluetooth.BluetoothGattCallback
 import android.bluetooth.BluetoothGattCharacteristic
+import android.bluetooth.BluetoothGattDescriptor
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
 import android.bluetooth.BluetoothStatusCodes
@@ -44,6 +45,7 @@ class EspLink(private val ctx: Context) {
     @Volatile var mtu = 23
         private set
     private var mtuLatch = CountDownLatch(1)
+    private var descLatch = CountDownLatch(1)
 
     private companion object {
         const val REQUEST_MTU = 185  // matches BLE_MTU in firmware/src/rpm_link.h
@@ -63,6 +65,25 @@ class EspLink(private val ctx: Context) {
         override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
             servicesOk = status == BluetoothGatt.GATT_SUCCESS
             servicesLatch.countDown()
+        }
+
+        // Commands from the gauge (a swipe on its touch screen). Android 13 and later call the
+        // first form, older versions the second.
+        override fun onCharacteristicChanged(g: BluetoothGatt, c: BluetoothGattCharacteristic, value: ByteArray) {
+            if (c.uuid == Uuids.CMD_CHAR && value.isNotEmpty()) MusicCommands.post(value[0].toInt() and 0xFF)
+        }
+
+        @Deprecated("Used before Android 13")
+        override fun onCharacteristicChanged(g: BluetoothGatt, c: BluetoothGattCharacteristic) {
+            @Suppress("DEPRECATION")
+            val value = c.value
+            if (c.uuid == Uuids.CMD_CHAR && value != null && value.isNotEmpty()) {
+                MusicCommands.post(value[0].toInt() and 0xFF)
+            }
+        }
+
+        override fun onDescriptorWrite(g: BluetoothGatt, d: BluetoothGattDescriptor, status: Int) {
+            descLatch.countDown()
         }
 
         override fun onMtuChanged(g: BluetoothGatt, newMtu: Int, status: Int) {
@@ -113,6 +134,28 @@ class EspLink(private val ctx: Context) {
         // Short connection interval (about 11-15 ms instead of 30-50 ms), so each RPM reading
         // reaches the gauge sooner and more evenly. Costs a little phone battery.
         g.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH)
+
+        // Listen for commands from the gauge. A gauge with older firmware has no such
+        // characteristic; then swipes simply do nothing. The descriptor write is a GATT
+        // operation of its own, so wait for it before the MTU request.
+        g.getService(Uuids.RPM_SERVICE)?.getCharacteristic(Uuids.CMD_CHAR)?.let { cmdCh ->
+            g.setCharacteristicNotification(cmdCh, true)
+            val cccd = cmdCh.getDescriptor(Uuids.CCCD)
+            if (cccd != null) {
+                descLatch = CountDownLatch(1)
+                val started = if (Build.VERSION.SDK_INT >= 33) {
+                    g.writeDescriptor(cccd, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE) ==
+                        BluetoothStatusCodes.SUCCESS
+                } else {
+                    @Suppress("DEPRECATION")
+                    run {
+                        cccd.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+                        g.writeDescriptor(cccd)
+                    }
+                }
+                if (started) descLatch.await(2, TimeUnit.SECONDS)
+            }
+        }
 
         // Ask for a bigger MTU so nav messages carry the full road name. If it fails we
         // keep the default 23 (20-byte writes) and nav road names are cut short.

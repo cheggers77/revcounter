@@ -61,6 +61,10 @@
 #define ALERT_MAX_LEN 11
 #define BLE_MTU 185
 
+// Commands from the gauge to the phone: one byte, sent as a notification on CMD_CHAR_UUID.
+#define CMD_PREV_TRACK 1
+#define CMD_NEXT_TRACK 2
+
 #define ALERT_MESSAGE 'W'
 #define ALERT_CALL    'C'
 #define ALERT_WA_CALL 'V'
@@ -73,6 +77,10 @@ uint16_t rpm();
 int speedKmh();            // -1 if the phone has no speed
 uint8_t gear();            // 1..5, 0 = unknown (worked out by the phone from RPM / speed)
 uint32_t lastUpdateMs();   // millis() of the last received RPM, 0 if never
+
+// Sends a command byte (CMD_*) to the phone. False if no phone is connected. The phone only
+// gets it if it has subscribed to the command characteristic (an older app has not).
+bool sendCommand(uint8_t cmd);
 
 // Returns true once per newly received time value.
 bool takeTime(uint32_t &localEpoch, uint32_t &rxMs);

@@ -40,6 +40,8 @@ uint32_t g_engineSeq = 0;
 MusicInfo g_music;
 uint32_t g_musicSeq = 0;
 
+BLECharacteristic *g_cmdChar = nullptr;  // notify characteristic: commands to the phone
+
 MusicTime g_musicTime;
 uint32_t g_musicTimeSeq = 0;
 
@@ -319,12 +321,21 @@ void begin() {
       RPM_CHAR_UUID,
       BLECharacteristic::PROPERTY_WRITE | BLECharacteristic::PROPERTY_WRITE_NR);
   ch->setCallbacks(new RpmCb());
+  // Commands to the phone. NimBLE adds the descriptor the phone subscribes with by itself.
+  g_cmdChar = svc->createCharacteristic(CMD_CHAR_UUID, BLECharacteristic::PROPERTY_NOTIFY);
   svc->start();
 
   BLEAdvertising *adv = BLEDevice::getAdvertising();
   adv->addServiceUUID(RPM_SERVICE_UUID);
   adv->setScanResponse(true);
   BLEDevice::startAdvertising();
+}
+
+bool sendCommand(uint8_t cmd) {
+  if (!g_connected || g_cmdChar == nullptr) return false;
+  g_cmdChar->setValue(&cmd, 1);
+  g_cmdChar->notify();
+  return true;
 }
 
 bool clientConnected() { return g_connected; }

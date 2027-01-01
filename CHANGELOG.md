@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- **Track control from the gauge** (needs the new app and a reflashed gauge; not tested on the
+  gauge or the phone yet): on the music screen, swipe left for the previous track and swipe
+  right for the next one. The screen shows "< PREVIOUS" or "NEXT >" for a moment. A sideways
+  swipe needs at least 100 pixels of travel (`TOUCH_HSWIPE_MIN`) and only counts on the music
+  screen. There is no play/pause gesture.
+  - The gauge now has a second Bluetooth characteristic (`7d6c0003-...`) that it notifies the
+    phone on; the app subscribes to it and skips the track on the music app that is playing.
+  - An older app ignores the new characteristic, and an older gauge has none, so the two
+    still work together; swipes just do nothing until both are updated.
+
 ## 1.4.0
 
 - **Music screen: track progress and album art** (needs the new app and a reflashed gauge;

@@ -102,7 +102,7 @@ class AlertListener : NotificationListenerService() {
     // Needs no extra permission: notification access lets us read the active media sessions.
 
     private var sessionManager: MediaSessionManager? = null
-    private var controllers: List<MediaController> = emptyList()
+    @Volatile private var controllers: List<MediaController> = emptyList()
 
     private val sessionsListener = MediaSessionManager.OnActiveSessionsChangedListener { list ->
         watchSessions(list.orEmpty())
@@ -115,6 +115,7 @@ class AlertListener : NotificationListenerService() {
     }
 
     override fun onListenerConnected() {
+        MusicCommands.handler = ::handleMusicCommand
         val me = ComponentName(this, AlertListener::class.java)
         try {
             val mgr = getSystemService(MediaSessionManager::class.java) ?: return
@@ -127,6 +128,7 @@ class AlertListener : NotificationListenerService() {
     }
 
     override fun onListenerDisconnected() {
+        MusicCommands.handler = null
         try { sessionManager?.removeOnActiveSessionsChangedListener(sessionsListener) } catch (_: Exception) {}
         controllers.forEach { try { it.unregisterCallback(controllerCallback) } catch (_: Exception) {} }
         controllers = emptyList()
@@ -141,6 +143,26 @@ class AlertListener : NotificationListenerService() {
         refreshMusic()
     }
 
+    /**
+     * A swipe on the gauge: skip to the previous or next track of the player that is playing
+     * (else the first one with a track). Runs on a Bluetooth thread; the controls are safe
+     * to call from there.
+     */
+    private fun handleMusicCommand(cmd: Int) {
+        if (!AlertPrefs.musicEnabled(this)) return
+        val list = controllers
+        val pick = list.firstOrNull { c ->
+            c.playbackState?.state.let { it == PlaybackState.STATE_PLAYING || it == PlaybackState.STATE_BUFFERING }
+        } ?: list.firstOrNull { it.metadata != null } ?: return
+        try {
+            when (cmd) {
+                MusicCommands.PREV_TRACK -> pick.transportControls.skipToPrevious()
+                MusicCommands.NEXT_TRACK -> pick.transportControls.skipToNext()
+            }
+        } catch (_: Exception) {
+            // The player went away between the swipe and now; nothing to skip.
+        }
+    }
     /** Picks the player that is playing (else the first one with a track) and publishes it. */
     private fun refreshMusic() {
         if (!AlertPrefs.musicEnabled(this)) {

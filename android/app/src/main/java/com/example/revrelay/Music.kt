@@ -41,6 +41,22 @@ data class MusicInfo(
     }
 }
 
+/**
+ * Commands from the gauge's touch screen to the music app. The gauge link delivers them; the
+ * notification listener, which holds the media sessions, carries them out.
+ */
+object MusicCommands {
+    // Must match CMD_PREV_TRACK / CMD_NEXT_TRACK in firmware/src/rpm_link.h.
+    const val PREV_TRACK = 1
+    const val NEXT_TRACK = 2
+
+    @Volatile var handler: ((Int) -> Unit)? = null
+
+    fun post(cmd: Int) {
+        handler?.invoke(cmd)
+    }
+}
+
 /** Hands the current track from the notification listener to the gauge link (same process). */
 object MusicBus {
     /** A position further than this from where the last one predicted counts as a seek. */

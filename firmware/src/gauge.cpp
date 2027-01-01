@@ -995,6 +995,15 @@ void drawMusicScreen(const GaugeFrame &f) {
     baselineTextF(&Montserrat_SemiBold_18, t, bx + bw - fontTextWidth(&Montserrat_SemiBold_18, t) / 2,
                   CY + 138, C_TICK);
   }
+
+  // Brief confirmation of a track-skip swipe, over the picture.
+  if (f.musicFlash != nullptr) {
+    const int pw = 240, ph = 54;
+    cv->fillRoundRect(CX - pw / 2, iy - ph / 2, pw, ph, 27, C_BLACK);
+    cv->drawRoundRect(CX - pw / 2, iy - ph / 2, pw, ph, 27, C_NORMAL);
+    cv->drawRoundRect(CX - pw / 2 + 1, iy - ph / 2 + 1, pw - 2, ph - 2, 26, C_NORMAL);
+    centerTextF(&Montserrat_Bold_28, f.musicFlash, CX, iy, C_NORMAL);
+  }
 }
 
 
