@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.6.2
+
+- **Bigger trip line** on the navigation screen (needs a reflashed gauge): the arrival time
+  and time left now use the 24-point font instead of 18-point.
+
 ## 1.6.1
 
 - **Time left on the trip line** (app only, no reflash needed): on a real route Google Maps

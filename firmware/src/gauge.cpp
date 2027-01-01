@@ -702,8 +702,8 @@ void drawNavScreen(const GaugeFrame &f, bool live) {
   // Trip line: time left, distance left, arrival time, as Maps shows them.
   if (n.trip[0]) {
     static FitSlot tripSlot;
-    centerTextF(&Montserrat_SemiBold_18, fitText(tripSlot, &Montserrat_SemiBold_18, n.trip, 320), CX,
-                CY - 152, C_NAV);
+    centerTextF(&Montserrat_Medium_24, fitText(tripSlot, &Montserrat_Medium_24, n.trip, 330), CX,
+                CY - 150, C_NAV);
   }
 
   // Google's own arrow when the phone has sent it, otherwise the gauge's drawn one.
