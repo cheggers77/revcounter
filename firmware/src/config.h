@@ -8,12 +8,14 @@
 #define BRIGHTNESS   255    // 0..255, AMOLED brightness
 #define FRAME_MS     20     // aim for ~50 fps (the serial monitor prints what the board really manages)
 
-// ---- Needle smoothing (see predictRpm in main.cpp) ----
-#define RPM_FILTER_MS       55   // how closely the needle follows: smaller = snappier but rougher
-#define RPM_LEAD_MS         70   // look-ahead added to the newest reading, to cover its age
-#define RPM_EXTRAP_MAX_MS  200   // never look further ahead than this
-#define RPM_LEAD_MAX_RPM   100   // ...or more than this many rpm past the newest reading (stops overshoot)
-#define RPM_SLOPE_DEADBAND  12   // rpm; a change smaller than this between readings counts as steady
+// ---- Needle smoothing (see glideRpm in main.cpp) ----
+// Each new reading from the phone makes the needle glide to it, taking about one reading
+// interval. A longer glide is smoother but lags more.
+#define RPM_GLIDE_PCT       100  // glide time as a % of the gap between readings (lower = less lag, more stop-start)
+#define RPM_INTERVAL_DEFAULT_MS 170  // assumed gap between readings until two have arrived
+#define RPM_FILTER_MS       25   // light extra smoothing of the needle's corners (0 = none would be rough)
+#define RPM_EXTRAP_MAX_MS  200   // when a reading is late, carry on at the last rate for at most this long
+#define RPM_LEAD_MAX_RPM   100   // ...and never more than this many rpm past the newest reading
 #define SPEED_FILTER_MS    100   // the same, for the speed
 #define DATA_TIMEOUT_MS 1500  // no RPM update for this long => "NO DATA"
 #define ALERT_SHOW_MS   5000  // how long a WhatsApp sender pop-up stays on screen

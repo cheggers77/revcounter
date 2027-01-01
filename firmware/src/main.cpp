@@ -69,45 +69,61 @@ static void handleButton(uint32_t now) {
 }
 
 // ---- RPM smoothing ---------------------------------------------------------------------
-// The phone sends a new reading a few times a second. Drawing each one as it arrives would
-// make the needle step. Instead the gauge works out how fast the revs are changing from the
-// last two readings and carries that on from the newest reading up to "now" (plus a small
-// lead, because a reading is already a little old when it arrives). The needle then eases
-// towards that point.
+// The phone sends a new reading about 6 times a second, at uneven gaps. Each time one
+// arrives, the needle glides from where it is now to the new reading, taking about one
+// reading interval (measured from the last gaps) to get there. The needle is never
+// snapped to a reading, so it moves continuously. If the next reading is late, the needle
+// carries on a little at the last rate of change, within the limits in config.h.
 static uint32_t rpmSampleMs = 0;  // when the newest reading arrived (0 = none yet)
-static float rpmSample = 0;
-static float rpmSlope = 0;        // revs per millisecond
+static float rpmFrom = 0;         // where the needle was when that reading arrived
+static float rpmTo = 0;           // the newest reading
+static float rpmSlope = 0;        // revs per millisecond between the last two readings
+static float rpmIntervalMs = RPM_INTERVAL_DEFAULT_MS;  // smoothed gap between readings
+static uint32_t rpmReads = 0, rpmMaxGapMs = 0;         // for the serial report
 
-static float predictRpm(uint32_t now, uint32_t sampleMs, float rpm) {
+static float glideRpm(uint32_t now, uint32_t sampleMs, float rpm, float shown) {
   if (sampleMs != rpmSampleMs) {
-    const uint32_t dt = sampleMs - rpmSampleMs;
-    float slope = 0;
-    if (rpmSampleMs != 0 && dt >= 20 && dt <= 400) {
-      const float change = rpm - rpmSample;
-      // Small changes between readings count as steady, so idle jitter does not become movement.
-      if (fabsf(change) > RPM_SLOPE_DEADBAND) slope = change / (float)dt;
-      if (slope > 12.0f) slope = 12.0f;  // 12 rpm/ms is faster than the engine can rev
-      if (slope < -12.0f) slope = -12.0f;
+    if (rpmSampleMs != 0) {
+      const uint32_t dt = sampleMs - rpmSampleMs;
+      rpmReads++;
+      if (dt > rpmMaxGapMs) rpmMaxGapMs = dt;
+      if (dt >= 20 && dt <= 600) {
+        rpmIntervalMs += 0.25f * ((float)dt - rpmIntervalMs);
+        float slope = (rpm - rpmTo) / (float)dt;
+        if (slope > 12.0f) slope = 12.0f;  // 12 rpm/ms is faster than the engine can rev
+        if (slope < -12.0f) slope = -12.0f;
+        rpmSlope = slope;
+      } else {
+        rpmSlope = 0;
+      }
+      rpmFrom = shown;
+    } else {
+      rpmFrom = rpm;
+      rpmSlope = 0;
     }
-    rpmSlope = 0.5f * rpmSlope + 0.5f * slope;
-    rpmSample = rpm;
+    rpmTo = rpm;
     rpmSampleMs = sampleMs;
   }
   float since = (float)(int32_t)(now - rpmSampleMs);
   if (since < 0) since = 0;  // the reading arrived a moment after this frame started
-  float ahead = since + RPM_LEAD_MS;
-  if (ahead > RPM_EXTRAP_MAX_MS) ahead = RPM_EXTRAP_MAX_MS;
-  // Carry on at most RPM_LEAD_MAX_RPM past the reading. Without this limit the needle would
-  // overshoot (past the shift light or redline) when a hard pull ends between two readings.
-  float lead = rpmSlope * ahead;
-  if (lead > RPM_LEAD_MAX_RPM) lead = RPM_LEAD_MAX_RPM;
-  if (lead < -RPM_LEAD_MAX_RPM) lead = -RPM_LEAD_MAX_RPM;
-  float r = rpmSample + lead;
+  const float glide = rpmIntervalMs * (RPM_GLIDE_PCT / 100.0f);
+  float r;
+  if (since < glide) {
+    r = rpmFrom + (rpmTo - rpmFrom) * (since / glide);
+  } else {
+    // Late reading: carry on at the last rate, but never far. Without the limits the needle
+    // would overshoot (past the shift light or redline) when a hard pull ends.
+    float extra = since - glide;
+    if (extra > RPM_EXTRAP_MAX_MS) extra = RPM_EXTRAP_MAX_MS;
+    float lead = rpmSlope * extra;
+    if (lead > RPM_LEAD_MAX_RPM) lead = RPM_LEAD_MAX_RPM;
+    if (lead < -RPM_LEAD_MAX_RPM) lead = -RPM_LEAD_MAX_RPM;
+    r = rpmTo + lead;
+  }
   if (r < 0) r = 0;
   if (r > MAX_RPM) r = MAX_RPM;
   return r;
 }
-
 void setup() {
   Serial.begin(115200);
   pinMode(BOOT_BUTTON, INPUT_PULLUP);
@@ -188,7 +204,7 @@ void loop() {
       state = GaugeState::NoData;
     } else {
       state = GaugeState::Live;
-      targetRpm = predictRpm(now, last, (float)RpmLink::rpm());
+      targetRpm = glideRpm(now, last, (float)RpmLink::rpm(), shownRpm);
       int kmh = RpmLink::speedKmh();
       if (kmh >= 0) targetMph = kmh * 0.621371f;
     }
@@ -372,6 +388,10 @@ void loop() {
   statDrawMs += millis() - drawStart;
   if (statSince == 0) statSince = now;
   if (now - statSince >= 5000) {
+    Serial.printf("RPM readings: %u/s, longest gap %u ms\n",
+                  (unsigned)(rpmReads * 1000UL / (now - statSince)), (unsigned)rpmMaxGapMs);
+    rpmReads = 0;
+    rpmMaxGapMs = 0;
     Serial.printf("Display: %u fps, draw %u ms per frame (last send to panel %u ms)\n",
                   (unsigned)(statFrames * 1000UL / (now - statSince)),
                   (unsigned)(statDrawMs / statFrames), (unsigned)gaugeLastFlushMs());

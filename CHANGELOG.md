@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Needle glide** (needs a reflashed gauge): the retro dial was smooth in demo mode but
+  jerky with real readings, which arrive about 6 times a second. The needle no longer
+  extrapolates from the last two readings. Each new reading now makes it glide from where it
+  is to the reading, taking about one reading interval, so it keeps moving. This adds some lag
+  (about one interval, 150 to 200 ms). `RPM_GLIDE_PCT` in `config.h` trades lag for smoothness.
+  The serial report also prints how many readings arrive per second and the longest gap.
+
 - **Retro dial drawing** (needs a reflashed gauge): the fixed parts of the face (bezel, red
   zone, ticks, numerals, labels) are drawn once into a spare PSRAM buffer and copied over the
   screen each frame, instead of being redrawn every frame. Measured before this change: 7 fps,
