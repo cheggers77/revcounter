@@ -63,7 +63,7 @@ class RelayService : Service() {
         private const val GPS_STALE_MS = 3000L
         private const val OBD_SPEED_MAX_FAILS = 5   // then stop asking the bike for speed
         private const val GPS_STILL_MPS = 1.0f      // below ~2 mph, GPS speed is mostly noise
-        private const val OBD_MIN_INTERVAL_MS = 120L   // at most ~8 OBD requests per second
+        private const val OBD_MIN_INTERVAL_MS = 80L    // at most ~12 OBD requests per second
         private const val RECONNECT_PAUSE_MS = 3000L   // let a struggling adapter recover
         private const val ENGINE_POLL_CYCLES = 40      // coolant and voltage: once per this many RPM cycles
         private const val ENGINE_STALE_MS = 20_000L    // older than this is not sent to the gauge
@@ -494,11 +494,11 @@ class RelayService : Service() {
                 fails = 0
                 publish(rpm)
 
-                // Speed changes slowly, so read it on every third cycle to keep RPM fast.
+                // Speed changes slowly, so read it on every fifth cycle to keep RPM fast.
                 // A missing speed answer is not treated as a lost connection. If the bike
                 // never answers, stop asking (GPS takes over) so RPM stays as fast as it can.
                 val askSpeed = speedSeen || speedFails < OBD_SPEED_MAX_FAILS
-                if (askSpeed && cycle % 3 == 0) {
+                if (askSpeed && cycle % 5 == 0) {
                     sleepQuiet(OBD_MIN_INTERVAL_MS)  // same pacing as RPM requests
                     lastRequest = System.currentTimeMillis()
                     val kmh = elm.readSpeedKmh()

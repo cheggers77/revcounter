@@ -1,7 +1,13 @@
 # Changelog
 
-## Unreleased
+## 1.3.1
 
+- **More RPM readings per second** (needs the new app): the app asks the adapter for RPM with
+  a trailing 1 (`010C1`), so the adapter answers on the first response instead of waiting out
+  its reply timeout. If an adapter answers "?", the app falls back to plain `010C`. The pause
+  between OBD requests is 80 ms (was 120 ms), and speed is read every fifth cycle (was every
+  third). Not tested on the bike. If the adapter becomes unreliable, put
+  `OBD_MIN_INTERVAL_MS` in `RelayService.kt` back to 120.
 - **Needle glide** (needs a reflashed gauge): the retro dial was smooth in demo mode but
   jerky with real readings, which arrive about 6 times a second. The needle no longer
   extrapolates from the last two readings. Each new reading now makes it glide from where it

@@ -85,9 +85,23 @@ class ElmRpmReader(private val t: ObdTransport, private val log: (String) -> Uni
     /** True if the adapter itself still answers (used to tell "bike silent" from "adapter hung"). */
     fun adapterAlive(): Boolean = sync(2)
 
+    /** False once an adapter has answered "?" to the request with a trailing 1 (see readRpm). */
+    private var tryOneResponse = true
+
     /** Returns RPM, or null if the bike did not answer with a valid value. */
     fun readRpm(): Int? {
         // The first request can take several seconds while the adapter finds the protocol.
+        if (tryOneResponse) {
+            // A trailing 1 tells the ELM327 to stop waiting after the first response, which
+            // saves its whole reply timeout on every request. Adapters that do not know it
+            // answer "?", and then we use the plain request from then on.
+            val reply = cmd("010C1", 8000) ?: return null
+            val rpm = parse(reply)
+            if (rpm != null) return rpm
+            if (!reply.contains('?')) return null  // the bike was silent, not a syntax problem
+            tryOneResponse = false
+            log("adapter does not accept a response count; using plain 010C")
+        }
         val reply = cmd("010C", 8000) ?: return null
         return parse(reply)
     }
